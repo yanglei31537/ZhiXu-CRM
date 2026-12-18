@@ -1,0 +1,10 @@
+.panel{padding:22px;border:1px solid #e0e6ee;background:#fff;border-radius:14px;color:#223652;display:grid;gap:14px;margin-block:16px}
+.top,.actions,.stats{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.icon{display:grid;place-items:center;background:#eaf2ff;color:#205bb7;width:42px;height:42px;border-radius:12px}
+.top h2{font-size:16px;margin:0 0 4px}.panel p,.top small{font-size:13px;line-height:1.65;color:#546a87;margin:0}
+.badge{margin-left:auto;color:#536481;background:#eff3f8;border-radius:16px;padding:5px 12px;font-size:12px}.badge[data-active=true],.ok{background:#e8f7ef;color:#136940}
+.stats{padding:12px;background:#f5f8fc;border-radius:8px;font-size:13px;gap:10px 19px;overflow-wrap:anywhere}
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px}
+.form label{display:grid;gap:7px;font-size:13px;font-weight:600}.form input{padding:10px;border:1px solid #c7d3e4;border-radius:7px;min-width:0}
+.form .check,.form p,.form .actions{grid-column:1/-1}.form .check{display:flex;align-items:center}.check input{width:16px;height:16px}
+.error,.ok{padding:12px;border-radius:8px;font-size:13px}.error{background:#fff1ef;color:#ae3020}

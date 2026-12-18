@@ -1,0 +1,18 @@
+.history { margin-top: 10px; min-width: 0; }
+.count, .note { color: #64748b; font-size: 12px; }
+.count { display: inline-block; margin: 0 8px; }
+.history .note { font-size: 12px; line-height: 1.5; }
+.error { margin-top: 8px; padding: 8px; border: 1px solid #fecaca; background: #fef2f2; color: #a32828; font-size: 12px; }
+.scroll { max-height: 320px; max-width: 100%; overflow: auto; border: 1px solid #e2e8f0; background: #fff; }
+.scroll table { width: 100%; min-width: 680px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.scroll th { position: sticky; top: 0; padding: 10px; text-align: left; background: #edf4fa; color: #42546b; }
+.scroll td { vertical-align: top; padding: 10px; border-bottom: 1px solid #e2e8f0; overflow-wrap: anywhere; }
+.scroll td div { min-height: 24px; padding: 2px 0; white-space: pre-wrap; }
+.scroll small { display: block; margin-top: 4px; color: #64748b; }
+.scroll del { color: #a34a4a; text-decoration: none; }
+.scroll ins { color: #18765f; text-decoration: none; }
+.pager, .pager > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.pager { justify-content: space-between; margin-top: 8px; font-size: 12px; color: #64748b; }
+.pager select, .pager input { padding: 5px 7px; background: #fff; border: 1px solid #d4e2f0; border-radius: 4px; color: #334155; }
+.pager input { width: 58px; }
+.pager label { display: flex; align-items: center; gap: 4px; }

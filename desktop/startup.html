@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>智序</title>
+  <style>
+    :root { font-family: "Microsoft YaHei", "Segoe UI", sans-serif; color: #1d2b44; background: #f3f6fb; }
+    * { box-sizing: border-box; } body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 32px; }
+    .has-window-chrome body { padding-top: 76px; }
+    .desktop-caption { display: none; position: fixed; inset: 0 0 auto; height: 44px; background: #12243d; color: #f4f8ff; border-bottom: 1px solid #12243d; user-select: none; }
+    .has-window-chrome .desktop-caption { display: block; }
+    .desktop-caption-inner { height: 44px; width: env(titlebar-area-width, calc(100% - 150px)); margin-left: env(titlebar-area-x, 0px); display: flex; align-items: center; gap: 10px; padding: 0 16px; -webkit-app-region: drag; app-region: drag; overflow: hidden; white-space: nowrap; }
+    .desktop-caption svg { flex: 0 0 23px; width: 23px; height: 23px; }
+    .desktop-caption strong { font-size: 14px; letter-spacing: 1px; }
+    .desktop-caption span { border-left: 1px solid #455a77; margin-left: 4px; padding-left: 14px; font-size: 12px; color: #bfd0e6; overflow: hidden; text-overflow: ellipsis; }
+    main { width: min(460px, 100%); background: white; border: 1px solid #e0e7f1; border-radius: 16px; padding: 36px; box-shadow: 0 12px 40px #1637640a; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 23px; font-weight: 700; }
+    .mark { display: grid; grid-template-columns: 12px 12px; gap: 4px; } .mark i { width: 12px; height: 12px; border-radius: 3px; background: #2585e6; } .mark i:last-child { background: #a3cdf5; }
+    h1 { font-size: 20px; margin: 30px 0 12px; } p { color: #607089; font-size: 14px; line-height: 1.8; margin: 0; }
+    .progress { height: 3px; background: #eaf2fb; border-radius: 4px; margin-top: 24px; overflow: hidden; }
+    .progress::after { content: ""; display: block; height: 100%; width: 36%; background: #2585e6; animation: progress 1.8s ease-in-out infinite; }
+    [data-state="error"] .progress { display: none; } button { margin-top: 24px; background: #1675db; border: 0; border-radius: 7px; color: white; font: inherit; font-size: 14px; padding: 10px 22px; cursor: pointer; }
+    button:focus-visible { outline: 3px solid #a3cdf5; outline-offset: 3px; } [hidden] { display: none !important; }
+    @keyframes progress { from { transform: translateX(-110%); } to { transform: translateX(390%); } }
+    @media (prefers-reduced-motion: reduce) { .progress::after { animation: none; width: 100%; } }
+  </style>
+</head>
+<body>
+<header class="desktop-caption" aria-label="智序窗口标题栏"><div class="desktop-caption-inner">
+  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M22 19.2727C22 20.779 20.779 22 19.2727 22H14.7273C13.221 22 12 20.779 12 19.2727V12H19.2727C20.779 12 22 13.221 22 14.7273V19.2727Z" fill="#68C4FF"/><path d="M20 2C21.1046 2 22 2.89543 22 4V7C22 8.10457 21.1046 9 20 9H17C15.8954 9 15 8.10457 15 7V4C15 2.89543 15.8954 2 17 2H20Z" fill="#0C79D8"/><path d="M7 15C8.10457 15 9 15.8954 9 17V20C9 21.1046 8.10457 22 7 22H4C2.89543 22 2 21.1046 2 20V17C2 15.8954 2.89543 15 4 15H7Z" fill="#0C79D8"/><path d="M12 12H4.72727C3.22104 12 2 10.779 2 9.27273V4.72727C2 3.22104 3.22104 2 4.72727 2H9.27273C10.779 2 12 3.22104 12 4.72727V12Z" fill="#2E9EFF"/></svg>
+  <strong>智序 CRM</strong><span>企业管理系统</span>
+</div></header>
+<main data-zhixu-startup data-state="loading">
+  <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>智序</div>
+  <h1 id="startup-title">正在打开智序</h1>
+  <p id="startup-message" role="status" aria-live="polite">正在连接服务，请稍候…</p>
+  <div class="progress" aria-hidden="true"></div>
+  <button id="startup-retry" type="button" hidden>重新连接</button>
+</main></body>
+</html>

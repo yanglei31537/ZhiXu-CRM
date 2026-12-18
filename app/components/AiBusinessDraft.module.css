@@ -1,0 +1,33 @@
+.card { margin: 12px 0; padding: 14px; border: 1px solid #d8e1ee; border-radius: 12px; background: #f8faff; color: #263449; min-width: 0; }
+.card fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.card label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; margin: 9px 0; min-width: 0; }
+.card input, .card select, .card textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px; border: 1px solid #c7d2e2; border-radius: 6px; background: white; color: #172338; font: inherit; }
+.card button { border: 1px solid #b7c8e1; border-radius: 6px; padding: 7px 10px; background: white; color: #244579; cursor: pointer; font-size: 12px; }
+.card button:disabled { opacity: .5; cursor: default; }
+.hint, .card small { color: #65748a; font-size: 12px; line-height: 1.6; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 8px; }
+.search { display: flex; align-items: end; gap: 6px; flex-wrap: wrap; }
+.search label { flex: 1; }
+.search button { margin-bottom: 9px; }
+.pager { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 10px; }
+.pager span { margin-right: auto; color: #566e8c; font-size: 12px; }
+.pager button { padding: 5px 8px; font-size: 11px; }
+.lines > div { border-top: 1px solid #dbe3f0; padding: 10px 0; }
+.lines strong, .lines small { display: block; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.actions button:last-child { background: #275fa9; color: white; }
+.error { color: #b42318; white-space: pre-wrap; overflow-wrap: anywhere; }
+.heading, .total { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.heading > strong, .heading > small { margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+.heading button { font-size: 11px; padding: 5px 8px; }
+.card label.toggle { flex-direction: row; align-items: center; gap: 7px; cursor: pointer; color: #264f94; font-weight: 600; }
+.card .toggle input { margin: 0; width: 15px; height: 15px; accent-color: #275fa9; }
+.next { border-left: 3px solid #7fa7ec; border-radius: 6px; background: #eff5ff; padding: 4px 10px 10px; }
+.next label { margin: 4px 0; }
+.warn, .unmatched { color: #874912; background: #fff1da; padding: 6px 9px; border-radius: 6px; font-size: 12px; }
+.warn { margin-top: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.unmatched { padding: 2px 6px; font-size: 11px; }
+.total { justify-content: space-between; color: #1e4d90; padding: 12px; margin: 12px 0; background: #eaf1ff; border-radius: 8px; font-variant-numeric: tabular-nums; }
+.review { margin: 12px 0 6px; color: #304d73; font-size: 12px; overflow-wrap: anywhere; }
+.actions button:last-child { flex: 1; min-width: 130px; white-space: normal; line-height: 1.5; }
+@media (max-width: 480px) { .grid { grid-template-columns: 1fr; } }

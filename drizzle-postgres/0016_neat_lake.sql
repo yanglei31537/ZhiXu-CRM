@@ -1,0 +1,2 @@
+CREATE UNIQUE INDEX "invoice_deliveries_identity_request_company_uidx" ON "invoice_deliveries" USING btree ("id","invoice_request_id","company_id");--> statement-breakpoint
+ALTER TABLE "invoice_delivery_attempts" ADD CONSTRAINT "invoice_delivery_attempts_delivery_request_company_fk" FOREIGN KEY ("delivery_id","invoice_request_id","company_id") REFERENCES "public"."invoice_deliveries"("id","invoice_request_id","company_id") ON DELETE no action ON UPDATE no action;

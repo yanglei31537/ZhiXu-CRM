@@ -1,0 +1,52 @@
+.workspace { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 100%; padding: 18px; }
+.notice { padding: 12px 15px; border: 1px solid #dbe7f6; border-radius: 8px; background: #f5f9ff; color: #475569; line-height: 1.65; margin: 0; }
+.notice strong { color: #1e3a5f; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.toolbar label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.toolbar select, .toolbar input { min-height: 34px; padding: 6px 9px; border: 1px solid #d9e2ed; border-radius: 6px; background: #fff; color: #334155; min-width: 0; }
+.toolbar form { display: flex; gap: 7px; flex: 1 1 260px; min-width: 0; }
+.toolbar form input { flex: 1; min-width: 0; }
+.toolbar button { flex-shrink: 0; white-space: nowrap; }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.stats > div { padding: 12px 14px; border: 1px solid #e2e8f0; border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
+.stats span { color: #64748b; font-size: 12px; }
+.stats strong { color: #243b53; font-size: 22px; }
+.status { display: inline-flex; border-radius: 5px; background: #edf2f7; color: #475569; padding: 4px 8px; white-space: nowrap; font-size: 12px; }
+.status[data-state="ready"] { background: #eaf6ed; color: #237543; }
+.status[data-state="blocked"] { background: #fff1eb; color: #a14520; }
+.status[data-state="committed"] { background: #eaf2ff; color: #2b5eb0; }
+.link { border: 0; background: none; color: #2463c5; cursor: pointer; padding: 0; text-align: left; font: inherit; }
+.link:hover { text-decoration: underline; }
+.error { color: #a93131; background: #fff4f4; padding: 10px 12px; border-radius: 7px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.success { color: #226d44; background: #effaf2; padding: 12px 15px; border-radius: 8px; }
+.issues { margin: 0; padding-left: 22px; color: #a14520; line-height: 1.7; }
+.issues li { overflow-wrap: anywhere; }
+.issues button { margin-left: 8px; }
+.empty { padding: 30px 15px; color: #7c8b9d; text-align: center; }
+.pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; color: #64748b; font-size: 13px; }
+.pagination > div, .pagination form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pagination input { width: 65px; border: 1px solid #d9e2ed; border-radius: 5px; padding: 6px; }
+.pagination select { min-height: 32px; border: 1px solid #d9e2ed; border-radius: 5px; background: #fff; padding: 5px; color: #334155; }
+.pagination button { white-space: nowrap; }
+.modal { width: min(1180px, calc(100vw - 32px)); max-width: none; outline: none; }
+.body { display: flex; flex-direction: column; gap: 15px; min-width: 0; }
+.fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
+.summary > div { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; min-width: 0; }
+.summary span { font-size: 12px; color: #64748b; }
+.summary strong { font-size: 14px; color: #243b53; overflow-wrap: anywhere; }
+.table { min-width: 850px; }
+.table td { vertical-align: top; }
+.table small { display: block; color: #64748b; font-size: 12px; margin-top: 5px; }
+.table th { white-space: nowrap; }
+.lineTable { min-width: 1550px; }
+.footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.confirm { display: flex; align-items: flex-start; gap: 8px; margin: 16px 0; color: #334155; line-height: 1.6; }
+.confirm input { margin-top: 5px; }
+.reason { display: flex; flex-direction: column; gap: 7px; font-size: 13px; color: #475569; }
+.reason textarea { border: 1px solid #d9e2ed; border-radius: 6px; padding: 9px; font: inherit; resize: vertical; }
+.result { border: 1px solid #dce8e0; border-radius: 8px; padding: 12px 15px; }
+.result > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.orderResults { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.orderResults > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+@media (max-width: 700px) { .workspace { padding: 12px; } .summary { grid-template-columns: 1fr; } .stats { gap: 7px; } .stats > div { padding: 9px; } }

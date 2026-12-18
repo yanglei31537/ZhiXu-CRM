@@ -1,0 +1,6 @@
+.discardOverlay { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 20px; overflow: auto; }
+.discardBackdrop { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: rgb(18 30 49 / 28%); }
+.discardCard { position: relative; width: min(440px, 100%); min-width: 0; max-height: 100%; overflow: auto; padding: 22px; border: 1px solid #dce4ee; border-radius: 10px; background: #fff; box-shadow: 0 16px 50px rgb(18 30 49 / 20%); }
+.discardCard h3 { margin: 0 0 12px; color: #253b59; font-size: 17px; }
+.discardCard p { margin: 0; color: #627189; font-size: 13px; line-height: 1.7; }
+.discardActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 20px; }

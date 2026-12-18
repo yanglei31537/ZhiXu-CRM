@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "users_username_lower_uidx" ON "users" USING btree (lower("username"));

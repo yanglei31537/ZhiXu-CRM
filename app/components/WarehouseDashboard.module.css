@@ -1,0 +1,7 @@
+.dashboard { display: grid; gap: 18px; }
+.metric { min-width: 0; width: 100%; text-align: left; cursor: pointer; }
+.metric:hover { border-color: #9cb8e8; box-shadow: 0 5px 15px rgba(34,55,88,.07); }
+.queues { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.queues > section { min-width: 0; }
+.empty { padding: 35px 0; text-align: center; color: #8190a3; }
+@media (max-width: 760px) { .queues { grid-template-columns: minmax(0, 1fr); } }

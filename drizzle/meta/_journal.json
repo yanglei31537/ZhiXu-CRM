@@ -1,0 +1,48 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1783765530189,
+      "tag": "0000_previous_vampiro",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1783766653249,
+      "tag": "0001_nostalgic_master_mold",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1783766680949,
+      "tag": "0002_goofy_cargill",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1783768155632,
+      "tag": "0003_ambiguous_starfox",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1783768880095,
+      "tag": "0004_dizzy_human_torch",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1783769724030,
+      "tag": "0005_lively_starjammers",
+      "breakpoints": true
+    }
+  ]
+}

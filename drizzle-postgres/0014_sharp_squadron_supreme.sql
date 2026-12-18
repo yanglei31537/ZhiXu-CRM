@@ -1,0 +1,4 @@
+CREATE UNIQUE INDEX "audit_logs_identity_company_uidx" ON "audit_logs" USING btree ("id","company_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "invoice_requests_identity_order_company_uidx" ON "invoice_requests" USING btree ("id","order_id","company_id");--> statement-breakpoint
+ALTER TABLE "invoice_reconciliations" ADD CONSTRAINT "invoice_reconciliations_request_order_company_fk" FOREIGN KEY ("original_invoice_request_id","order_id","company_id") REFERENCES "public"."invoice_requests"("id","order_id","company_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "invoice_reconciliations" ADD CONSTRAINT "invoice_reconciliations_audit_company_fk" FOREIGN KEY ("correction_audit_id","company_id") REFERENCES "public"."audit_logs"("id","company_id") ON DELETE no action ON UPDATE no action;

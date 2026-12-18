@@ -1,0 +1,188 @@
+import "./validation-typescript-loader.mjs";
+import assert from "node:assert/strict";
+import { randomUUID, randomBytes, createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { migrate } from "drizzle-orm/node-postgres/migrator";
+if (!process.argv.includes("--confirm-isolated-settlement-sources-validation")) throw new Error("Requires --confirm-isolated-settlement-sources-validation");
+const original = new URL(process.env.DATABASE_URL ?? "");
+if (!["127.0.0.1", "localhost"].includes(original.hostname) || original.port !== "55432") throw new Error("Only local PostgreSQL 55432 is allowed");
+const name = `zhixu_validation_ui_production_${randomUUID().replaceAll("-", "")}`;
+assert.match(name, /^zhixu_validation_ui_production_[a-f0-9]{32}$/);
+const admin = new pg.Pool({ connectionString: original.href, max: 1 }); let pool, created = false, checks = 0;
+const realFetch = globalThis.fetch; globalThis.fetch = async () => { throw new Error("External HTTP is forbidden"); };
+const pass = label => { checks++; console.log(`PASS ${label}`); };
+try {
+  await admin.query(`CREATE DATABASE "${name}"`); created = true;
+  const url = new URL(original.href); url.pathname = `/${name}`; process.env.DATABASE_URL = url.href;
+  process.env.DATA_ENCRYPTION_KEY = randomBytes(32).toString("hex"); process.env.APP_ENV = "development"; process.env.DEMO_MODE = "false";
+  pool = new pg.Pool({ connectionString: url.href, max: 6 });
+  await migrate(drizzle(pool), { migrationsFolder: fileURLToPath(new URL("../drizzle-postgres", import.meta.url)) });
+  const { PostgresDatabase } = await import("../db/postgres-compat.ts"); const db = new PostgresDatabase(pool);
+  globalThis.__systemManagementPool = pool; globalThis.__systemManagementDatabase = db;
+  const { GET } = await import("../app/api/settlement-sources/route.ts");
+  const { getSettlementSources, parseSettlementSourcesQuery: parse } = await import("../lib/settlement-sources.ts");
+  const { mutateSettlements, getSettlements } = await import("../lib/settlement-service.ts");
+  const { mutateSalesFulfillment } = await import("../lib/sales-fulfillment-service.ts");
+  const { postInventoryReturn } = await import("../lib/inventory-returns-service.ts");
+  const { applyReturnCredit } = await import("../lib/settlement-return-service.ts");
+  const { mutatePurchasing } = await import("../lib/purchasing-service.ts");
+  const { mutateOrderOpening } = await import("../lib/order-history-service.ts");
+  const { seedAccountLedgerPreview } = await import("./seed-account-ledger-preview.mjs");
+  const insert = async (sql, values = []) => Number((await pool.query(`${sql} RETURNING id`, values)).rows[0].id);
+  const companyId = await insert("INSERT INTO companies(name,tax_number) VALUES ('往来来源隔离验证','TESTCOMPANY0000001')");
+  const foreignId = await insert("INSERT INTO companies(name,tax_number) VALUES ('其他公司','TESTCOMPANY0000002')");
+  const actor = { id: await insert("INSERT INTO users(username,display_name,must_change_password) VALUES ('sources-owner','来源验证人员',0)"), displayName: "来源验证人员" };
+  const viewer = await insert("INSERT INTO users(username,display_name,must_change_password) VALUES ('sources-viewer','查看人员',0)");
+  const maintainer = await insert("INSERT INTO users(username,display_name,must_change_password) VALUES ('sources-maintainer','维护人员',0)");
+  const foreignActor = await insert("INSERT INTO users(username,display_name,must_change_password) VALUES ('sources-foreign','其他公司人员',0)");
+  await insert("INSERT INTO users(username,display_name,must_change_password,global_role) VALUES ('sources-bootstrap','隔离初始化',0,'platform_admin')");
+  await pool.query("INSERT INTO company_members(company_id,user_id,role) VALUES ($1,$2,'owner'),($1,$3,'viewer'),($1,$4,'maintainer'),($5,$6,'owner')", [companyId, actor.id, viewer, maintainer, foreignId, foreignActor]);
+  // Finish normal first-run bootstrap in this empty validation DB before measuring read-only effects.
+  // Otherwise the first authenticated API legitimately creates the built-in company, unrelated to source reads.
+  const { ensureDatabase } = await import("../db/runtime.ts"); await ensureDatabase();
+  const session = async id => { const token = randomBytes(32).toString("base64url"); await pool.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval '30 minutes')", [createHash("sha256").update(token).digest("hex"), id]); return `zhixu_session=${token}`; };
+  const ownerCookie = await session(actor.id), viewerCookie = await session(viewer), maintainerCookie = await session(maintainer);
+  const fixture = await seedAccountLedgerPreview({ db, companyId, actorId: actor.id });
+  const foreign = await seedAccountLedgerPreview({ db, companyId: foreignId, actorId: foreignActor });
+  const customer2 = await insert("INSERT INTO customers(company_id,customer_group_id,code,name) VALUES ($1,$2,'SECOND','另一位客户')", [companyId, fixture.customerGroupId]);
+  const order = async ({ amount = "300.00", number = randomUUID(), date = "2026-01-01", status = "stored", mode = "live", payment = "unpaid", customer = fixture.customerId } = {}) => insert("INSERT INTO orders(company_id,order_number,customer_group_id,customer_id,order_date,amount_excluding_tax,tax_amount,amount_including_tax,tax_rate,status,migration_mode,payment_status) VALUES ($1,$2,$3,$4,$5,$6,0,$6,0,$7,$8,$9)", [companyId, number, fixture.customerGroupId, customer, date, amount, status, mode, payment]);
+  const settle = payload => mutateSettlements(db, companyId, actor, { companyId, requestId: randomUUID(), ...payload });
+  const purchase = payload => mutatePurchasing(db, companyId, actor, { companyId, requestId: randomUUID(), ...payload });
+  const input = extra => parse(new URLSearchParams({ companyId: String(companyId), sourceType: "sales_order", ...extra }));
+  const query = (extra = {}) => getSettlementSources(db, input(extra), ["reports.read"]);
+  const exact = (id, extra = {}) => query({ id: String(id), ...extra });
+  const req = (extra = {}, cookie = ownerCookie) => new Request(`http://localhost:3001/api/settlement-sources?${new URLSearchParams({ companyId: String(companyId), sourceType: "sales_order", ...extra })}`, { headers: { cookie } });
+  const fingerprint = async () => {
+    const result = {};
+    const tables = ["companies","customers","customer_groups","products","warehouses","suppliers","orders","order_items","purchase_orders","purchase_order_lines","purchase_receipts","purchase_receipt_lines","purchase_order_versions","purchase_requests","sales_shipments","sales_shipment_lines","inventory_documents","inventory_document_lines","inventory_movements","inventory_balances","settlement_bills","settlement_payments","settlement_return_credits","settlement_credit_allocations","cash_accounts"];
+    assert.equal(tables.length, 25);
+    for (const table of tables) result[table] = (await pool.query(`SELECT md5(COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.id)::text,'[]')) AS value FROM ${table} t`)).rows[0].value;
+    return result;
+  };
+  const ar = (await exact(fixture.sales.orderId)).source, ap = (await exact(fixture.purchasing.receiptId, { sourceType: "purchase_receipt" })).source;
+  assert.deepEqual([ar.amount, ar.creditAmount, ar.confirmedAmount, ar.availableAmount], ["100.00", "20.00", "80.00", "0.00"]);
+  assert.deepEqual([ap.amount, ap.creditAmount, ap.confirmedAmount, ap.availableAmount], ["200.00", "20.00", "180.00", "0.00"]);
+  const existing = (await getSettlements(db, companyId, new URLSearchParams())).sources;
+  for (const source of [ar, ap]) assert.deepEqual(source, existing.find(s => s.id === source.id && s.sourceType === source.sourceType));
+  pass("sales and receipt sources match legacy getSources amounts after real bills, returns, refunds and reversals");
+  const partialOrder = await order({ amount: "300.00", number: "SOURCE-PARTIAL" });
+  const partialBill = (await settle({ action: "create_bill", sourceType: "sales_order", sourceId: partialOrder, businessDate: "2026-01-01", amount: "120.00" })).bill;
+  const beforeCash = (await exact(partialOrder)).source;
+  await settle({ action: "pay", billId: partialBill.id, revision: partialBill.revision, accountId: fixture.account.id, businessDate: "2026-01-07", amount: "50.00" });
+  const afterCash = (await exact(partialOrder)).source;
+  assert.deepEqual([afterCash.amount, afterCash.creditAmount, afterCash.confirmedAmount, afterCash.availableAmount], ["300.00", "0", "120.00", "180.00"]);
+  assert.deepEqual([beforeCash.confirmedAmount, beforeCash.availableAmount], [afterCash.confirmedAmount, afterCash.availableAmount]); assert.equal(afterCash.openingMigrationRequired, false);
+  pass("confirmed source balance is not reduced twice by cash payments and legacy partial status with a real ledger is not falsely blocked");
+  const returnOrder = await order({ amount: "100.00", number: "SOURCE-UNALLOCATED" });
+  const itemId = await insert("INSERT INTO order_items(company_id,order_id,line_number,product_id,product_code,product_name,unit,quantity,unit_price,amount_excluding_tax,tax_amount,amount_including_tax,tax_rate) VALUES ($1,$2,1,$3,'RET-P','退货来源实物','个',10,10,100,0,100,0)", [companyId, returnOrder, fixture.productId]);
+  const shipped = await mutateSalesFulfillment(db, companyId, actor, { companyId, action: "ship", requestId: randomUUID(), id: returnOrder, revision: 1, warehouseId: fixture.warehouseId, businessDate: "2026-01-08", lines: [{ orderItemId: itemId, quantity: "10" }] });
+  const shipmentLineId = Number((await pool.query("SELECT id FROM sales_shipment_lines WHERE company_id=$1 AND shipment_id=$2", [companyId, shipped.shipment.id])).rows[0].id);
+  await settle({ action: "create_bill", sourceType: "sales_order", sourceId: returnOrder, businessDate: "2026-01-08", amount: "20.00" });
+  await postInventoryReturn(db, companyId, actor, { companyId, action: "post", requestId: randomUUID(), sourceType: "sales_shipment", sourceId: shipped.shipment.id, businessDate: "2026-01-09", reason: "真实退货跨已确认账单和未开账余额", lines: [{ sourceLineId: shipmentLineId, quantity: "6" }] }, applyReturnCredit);
+  const unallocated = (await exact(returnOrder)).source;
+  assert.deepEqual([unallocated.amount, unallocated.creditAmount, unallocated.confirmedAmount, unallocated.availableAmount], ["100.00", "60.00", "0.00", "40.00"]);
+  pass("allocated and unallocated return credits subtract once from source capacity without pretending they are cash");
+  let po = (await purchase({ action: "create", supplierId: fixture.supplierId, warehouseId: fixture.warehouseId, orderDate: "2026-01-01", lines: [{ productId: fixture.productId, quantity: "10", unitPrice: "0.333333", taxRate: "0.13" }] })).order;
+  po = (await purchase({ action: "approve", id: po.id, revision: po.revision })).order;
+  const receipt = await purchase({ action: "receive", id: po.id, revision: po.revision, businessDate: "2026-01-10", lines: [{ purchaseOrderLineId: po.lines[0].id, quantity: "3" }] });
+  await purchase({ action: "close_remaining", id: po.id, revision: receipt.order.revision, reason: "其余采购不再收货保留原已收来源" });
+  const receiptSource = (await exact(receipt.receipt.id, { sourceType: "purchase_receipt" })).source;
+  const stored = (await pool.query("SELECT SUM(amount_including_tax)::text AS amount FROM purchase_receipt_lines WHERE company_id=$1 AND receipt_id=$2", [companyId, receipt.receipt.id])).rows[0].amount;
+  assert.equal(receiptSource.amount, stored); assert.equal(receiptSource.businessDate, "2026-01-10"); assert.equal(receiptSource.availableAmount, stored);
+  pass("receipt sources use stored cumulative tax totals and receipt date even after remaining purchase is closed");
+  let zeroPo = (await purchase({ action: "create", supplierId: fixture.supplierId, warehouseId: fixture.warehouseId, orderDate: "2026-01-01", lines: [{ productId: fixture.productId, quantity: "1", unitPrice: "0", taxRate: "0" }] })).order;
+  zeroPo = (await purchase({ action: "approve", id: zeroPo.id, revision: zeroPo.revision })).order;
+  const zeroReceipt = await purchase({ action: "receive", id: zeroPo.id, revision: zeroPo.revision, businessDate: "2026-01-11", lines: [{ purchaseOrderLineId: zeroPo.lines[0].id, quantity: "1" }] });
+  assert.equal((await query({ sourceType: "purchase_receipt" })).sources.some(s => s.id === zeroReceipt.receipt.id), false);
+  await assert.rejects(exact(zeroReceipt.receipt.id, { sourceType: "purchase_receipt" }), e => e.status === 404);
+  pass("real zero-price received stock remains in inventory but cannot produce a zero-value payable source");
+  const bulkIds = [];
+  for (let n = 0; n < 127; n++) bulkIds.push(await order({ number: `SOURCE-PAGE-${String(n).padStart(3, "0")}`, date: `${2016 + n % 11}-${String(1 + n % 10).padStart(2, "0")}-${String(1 + n % 27).padStart(2, "0")}`, status: n % 2 ? "completed" : "stored" }));
+  const expected = (await pool.query("SELECT id FROM orders WHERE company_id=$1 AND order_number LIKE 'SOURCE-PAGE-%' ORDER BY order_date DESC,id DESC", [companyId])).rows.map(r => r.id);
+  const seen = [];
+  for (let page = 1; page <= 7; page++) { const result = await query({ q: "SOURCE-PAGE-", page: String(page) }); assert.equal(result.total, 127); seen.push(...result.sources.map(s => s.id)); }
+  assert.deepEqual(seen, expected); assert.equal(new Set(seen).size, 127);
+  assert.equal((await exact(expected.at(-1))).source.id, expected.at(-1)); assert.equal((await query({ q: "SOURCE-PAGE-", page: "2", pageSize: "100" })).sources.length, 27);
+  pass("127 sources across eleven years remain complete after page 100 with stable business-date and ID ordering plus exact selection");
+  const specialId = await order({ number: "SOURCE-LITERAL-%_\\" });
+  assert.deepEqual((await query({ q: "%_\\" })).sources.map(s => s.id), [specialId]);
+  assert.equal((await query({ q: "SOURCE-PAGE-___" })).total, 0);
+  pass("percent, underscore and backslash search are literal rather than accidental broad wildcard filters");
+  const excluded = [];
+  for (const status of ["cancelled", "pending_review", "exception"]) excluded.push(await order({ status, number: `SOURCE-EXCLUDED-${status}` }));
+  excluded.push(await order({ amount: "0.00", number: "SOURCE-EXCLUDED-zero" }));
+  const archiveId = await order({ mode: "archive_only", status: "completed", date: "2016-01-01", number: "SOURCE-EXCLUDED-archive" }); excluded.push(archiveId);
+  const openingId = await order({ mode: "archive_only", status: "completed", date: "2016-01-01", number: "SOURCE-EXCLUDED-opening" }); excluded.push(openingId);
+  await mutateOrderOpening(db, companyId, openingId, actor, { companyId, action: "initialize", requestId: randomUUID(), revision: 1, cutoffDate: "2025-12-31", outstandingAmount: "40.00", sourceReference: "旧账40元欠款", reason: "核对历史期初欠款单独承接" });
+  assert.equal((await query({ q: "SOURCE-EXCLUDED-" })).total, 0);
+  for (const id of excluded) await assert.rejects(exact(id), e => e.status === 404);
+  pass("archived, opening-outstanding, cancelled, exception, unreviewed and zero-value sales cannot become ordinary new billing sources");
+  for (const payment of ["paid", "partial"]) {
+    const id = await order({ payment, number: `SOURCE-LEGACY-${payment}` }); const source = (await exact(id)).source;
+    assert.equal(source.openingMigrationRequired, true); assert.equal(source.legacyPaymentStatus, payment);
+  }
+  const cancelledBillOrder = await order({ number: "SOURCE-CANCELLED-BILL" });
+  let cancelledBill = (await settle({ action: "create_bill", sourceType: "sales_order", sourceId: cancelledBillOrder, businessDate: "2026-01-01", amount: "120.00" })).bill;
+  await settle({ action: "cancel_bill", billId: cancelledBill.id, revision: cancelledBill.revision, reason: "原未收款账单撤销保留历史" });
+  await pool.query("UPDATE orders SET payment_status='paid' WHERE company_id=$1 AND id=$2", [companyId, cancelledBillOrder]);
+  const cancellation = (await exact(cancelledBillOrder)).source;
+  assert.equal(cancellation.openingMigrationRequired, false); assert.equal(cancellation.confirmedAmount, "0"); assert.equal(cancellation.availableAmount, "300.00");
+  pass("legacy paid or partial without any ledger is flagged, but retained cancelled ledger history is not mistaken for never-migrated data");
+  const hugeId = await order({ number: "SOURCE-EXACT-LARGE", amount: "99999999999999.99" });
+  await settle({ action: "create_bill", sourceType: "sales_order", sourceId: hugeId, businessDate: "2026-01-01", amount: "99999999999999.98" });
+  const huge = (await exact(hugeId)).source;
+  assert.deepEqual([huge.amount, huge.confirmedAmount, huge.availableAmount], ["99999999999999.99", "99999999999999.98", "0.01"]);
+  pass("amounts beyond safe integer cents retain the last cent without float conversion");
+  const secondCustomerOrder = await order({ customer: customer2, number: "SOURCE-SECOND-CUSTOMER" });
+  const customerFilter = await query({ customerId: String(customer2) }); assert.deepEqual(customerFilter.sources.map(s => s.id), [secondCustomerOrder]);
+  await assert.rejects(exact(secondCustomerOrder, { customerId: String(fixture.customerId) }), e => e.status === 404);
+  assert.equal((await query({ customerId: String(foreign.customerId) })).total, 0);
+  await assert.rejects(exact(foreign.sales.orderId), e => e.status === 404);
+  await assert.rejects(exact(foreign.purchasing.receiptId, { sourceType: "purchase_receipt" }), e => e.status === 404);
+  pass("customer and typed source filters cannot escape their company or select a different customer's source");
+  const beforeRead = await fingerprint();
+  const response = await GET(req({ id: String(hugeId) })); assert.equal(response.status, 200); assert.match(response.headers.get("cache-control"), /no-store/); assert.deepEqual((await response.json()).source, huge);
+  assert.equal((await GET(req({}, viewerCookie))).status, 200); assert.equal((await GET(req({}, maintainerCookie))).status, 403);
+  assert.equal((await GET(req({}, ""))).status, 401); assert.equal((await GET(req({ companyId: String(foreignId) }))).status, 403);
+  assert.equal((await GET(req({ id: String(foreign.sales.orderId) }))).status, 404);
+  assert.equal((await GET(req({ sourceType: "purchase_receipt", customerId: String(customer2) }))).status, 400);
+  assert.equal((await GET(req({ companyId: "2147483648" }))).status, 400);
+  await assert.rejects(getSettlementSources(db, input({}), []), e => e.status === 403);
+  for (const sourceType of ["sales_order", "purchase_receipt"]) {
+    for (const opts of [{}, { page: "2", pageSize: "100" }, { q: "not-found" }]) await query({ sourceType, ...opts });
+  }
+  assert.deepEqual(await fingerprint(), beforeRead);
+  pass("real API and service enforce financial permission and tenant limits; all source reads leave 25 business-table fingerprints unchanged");
+  const existingCurrent = (await getSettlements(db, companyId, new URLSearchParams())).sources;
+  for (const source of existingCurrent) assert.deepEqual((await exact(source.id, { sourceType: source.sourceType })).source, source);
+  pass("every shared source in the legacy first-100 output has identical field and amount semantics");
+  const beforeConcurrent = await query({ q: "SOURCE-PARTIAL" }); let committed = false;
+  const interleave = (beforeRows) => ({ transaction: work => db.transaction(tx => work(new Proxy(tx, { get(target, property) {
+    if (property !== "prepare") { const value = Reflect.get(target, property); return typeof value === "function" ? value.bind(target) : value; }
+    return sql => {
+      const statement = target.prepare(sql); if (!sql.includes("selected AS MATERIALIZED")) return statement;
+      const wrap = current => new Proxy(current, { get(prepared, method) {
+        if (method === "bind") return (...values) => wrap(prepared.bind(...values));
+        if (method === "all") return async (...args) => { if (!committed) { committed = true; await beforeRows(); } return prepared.all(...args); };
+        const value = Reflect.get(prepared, method); return typeof value === "function" ? value.bind(prepared) : value;
+      } }); return wrap(statement);
+    };
+  } }))) });
+  const consistent = await getSettlementSources(interleave(async () => {
+    await settle({ action: "create_bill", sourceType: "sales_order", sourceId: partialOrder, businessDate: "2026-01-08", amount: "30.00" });
+    await order({ number: "SOURCE-PARTIAL-CONCURRENT", date: "2026-02-01" });
+  }), input({ q: "SOURCE-PARTIAL" }), ["reports.read"]);
+  assert.ok(committed); assert.deepEqual(consistent, beforeConcurrent);
+  const afterConcurrent = await query({ q: "SOURCE-PARTIAL" }); assert.equal(afterConcurrent.total, beforeConcurrent.total + 1);
+  assert.equal(afterConcurrent.sources.find(s => s.id === partialOrder).confirmedAmount, "150.00");
+  pass("concurrent source insertion and bill confirmation between count and rows cannot split a repeatable-read result");
+  console.log(`Completed ${checks} isolated settlement-source checks; exact temporary database cleaned, no user-data writes.`);
+} finally {
+  globalThis.fetch = realFetch;
+  if (pool) await pool.end();
+  delete globalThis.__systemManagementPool; delete globalThis.__systemManagementDatabase;
+  if (created) { await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND pid<>pg_backend_pid()", [name]); await admin.query(`DROP DATABASE "${name}"`); }
+  await admin.end();
+}

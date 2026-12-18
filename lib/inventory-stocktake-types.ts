@@ -1,0 +1,31 @@
+export type StocktakeStatus = "draft" | "approved" | "cancelled";
+export type StocktakeAction = "create" | "save" | "approve" | "cancel";
+export type StocktakeProduct = { id: number; code: string; name: string; unit: string; specification: string; status: string };
+export type StocktakeWarehouse = { id: number; code: string; name: string; batchManaged: boolean; status: string };
+export type StocktakeLine = {
+  id: number; lineNumber: number; productId: number; productCode: string; productName: string; unit: string; productStatus: string;
+  batchNumber: string; baselineBalanceId: number | null; baselineRevision: number | null;
+  bookQuantity: string; reservedQuantity: string; averageCost: string;
+  countedQuantity: string | null; differenceQuantity: string | null; differenceCost: string | null;
+  unitCost: string | null; zeroCostReason: string; reason: string; customValues: Record<string, unknown>;
+  documentLineId: number | null;
+};
+export type StocktakeHistory = { revision: number; action: StocktakeAction; reason: string; actor: string; createdAt: string };
+export type StocktakeSummary = {
+  id: number; number: string; warehouseId: number; warehouseCode: string; warehouseName: string; warehouseStatus: string; batchManaged: boolean;
+  status: StocktakeStatus; revision: number; snapshotAt: string; snapshotDate: string; createdAt: string; createdBy: string;
+  approvedAt: string | null; approvedBy: string | null; businessDate: string | null; documentId: number | null; documentNumber: string | null;
+  reason: string; lineCount: number; countedLineCount: number; differenceCount: number; stockCostDifference: string | null;
+};
+export type Stocktake = StocktakeSummary & { documentCustomValues: Record<string, unknown>; lines: StocktakeLine[]; history: StocktakeHistory[] };
+export type StocktakeVersion = StocktakeHistory & { snapshot: Stocktake };
+export type StocktakeListing = { stocktakes: StocktakeSummary[]; total: number; page: number; pageSize: number; options: { warehouses: StocktakeWarehouse[] } };
+export type StocktakeOptions = { options: { warehouses: StocktakeWarehouse[]; products: StocktakeProduct[] } };
+export type StocktakeDetail = { stocktake: Stocktake; versionSnapshot?: StocktakeVersion };
+export type StocktakeMutationResult = { stocktake: Stocktake; replayed: boolean };
+export type StocktakeSavedLine = { id?: number; productId?: number; batchNumber?: string; countedQuantity: string | null; reason?: string; unitCost?: string | null; zeroCostReason?: string; customValues?: Record<string, unknown> };
+export type StocktakeCreateInput = { action: "create"; companyId: number; requestId: string; warehouseId: number; reason: string };
+export type StocktakeSaveInput = { action: "save"; companyId: number; requestId: string; id: number; revision: number; reason: string; documentCustomValues?: Record<string, unknown>; lines: StocktakeSavedLine[] };
+export type StocktakeApprovalInput = { action: "approve"; companyId: number; requestId: string; id: number; revision: number; businessDate: string; reason: string };
+export type StocktakeCancelInput = { action: "cancel"; companyId: number; requestId: string; id: number; revision: number; reason: string };
+export type StocktakeMutationInput = StocktakeCreateInput | StocktakeSaveInput | StocktakeApprovalInput | StocktakeCancelInput;

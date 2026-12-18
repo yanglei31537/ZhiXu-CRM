@@ -1,0 +1,131 @@
+:root {
+  --desktop-chrome-height: 0px;
+  --desktop-content-height: calc(100dvh - var(--desktop-chrome-height));
+}
+
+html[data-desktop-chrome="overlay"] { --desktop-chrome-height: 44px; }
+html[data-desktop-chrome="overlay"] body {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  padding-top: var(--desktop-chrome-height);
+}
+
+.desktop-chrome {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 44px;
+  z-index: 90;
+  overflow: hidden;
+  background: #12243d;
+  color: #f4f8ff;
+  border-bottom: 1px solid #12243d;
+  font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+.desktop-chrome-drag-region {
+  box-sizing: border-box;
+  position: absolute;
+  left: env(titlebar-area-x, 0px);
+  width: env(titlebar-area-width, calc(100% - 150px));
+  max-width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 0 18px;
+  -webkit-app-region: drag;
+}
+.desktop-chrome-icon { width: 23px; height: 23px; flex: 0 0 23px; background: url("/favicon.svg") center / contain no-repeat; }
+.desktop-chrome-brand { flex: 0 0 auto; font-size: 15px; font-weight: 650; letter-spacing: .07em; }
+.desktop-chrome-brand span { color: #96caff; font-size: 12px; font-weight: 600; letter-spacing: .085em; margin-left: 2px; }
+.desktop-chrome-divider { flex: 0 0 1px; width: 1px; height: 16px; background: #425675; margin: 0 7px; }
+.desktop-chrome-title { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 500; color: #d1deef; }
+
+/* Scope every adjustment to the actual preload capability. Older shells and
+   ordinary web access retain their viewport and native browser decorations. */
+html[data-desktop-chrome="overlay"] :is(.app-shell, .main-area, .login-page, .login-story, .login-main, .company-gate, .password-gate, .auth-loading) {
+  min-height: var(--desktop-content-height);
+}
+html[data-desktop-chrome="overlay"] .enterprise-shell.has-native-workspace .main-area,
+html[data-desktop-chrome="overlay"] .enterprise-shell.has-desktop .main-area,
+html[data-desktop-chrome="overlay"] .native-business-workspace.is-standalone {
+  height: var(--desktop-content-height);
+  min-height: 0;
+}
+html[data-desktop-chrome="overlay"] :is(.sidebar, .navigation-shell, .nav-overlay, .notification-backdrop) {
+  top: var(--desktop-chrome-height);
+}
+html[data-desktop-chrome="overlay"] .topbar { top: var(--desktop-chrome-height); }
+html[data-desktop-chrome="overlay"] .enterprise-shell.has-native-workspace .topbar,
+html[data-desktop-chrome="overlay"] .enterprise-shell.has-desktop .topbar { top: 0; }
+
+/* Portals live under body: keep every business overlay below the OS controls.
+   Clamp only the card; preserve its own flex layout and scrolling behavior. */
+html[data-desktop-chrome="overlay"] body .modal-layer {
+  top: var(--desktop-chrome-height);
+}
+html[data-desktop-chrome="overlay"] body .modal-layer > .modal-card {
+  max-height: calc(var(--desktop-content-height) - 40px);
+}
+html[data-desktop-chrome="overlay"] body .modal-layer > :is(.customer-workspace, .data-migration-modal) {
+  height: calc(var(--desktop-content-height) - 40px);
+}
+@media (max-width: 560px) {
+  html[data-desktop-chrome="overlay"] .notification-panel { top: calc(var(--desktop-chrome-height) + 62px); max-height: calc(var(--desktop-content-height) - 76px); overflow-y: auto; }
+  html[data-desktop-chrome="overlay"] .notification-list { max-height: calc(var(--desktop-content-height) - 210px); }
+}
+/* Keep the native caption buttons exposed at every Windows scaling factor.
+   The two existing tools only occupy the non-draggable end of a child window. */
+html[data-desktop-chrome="overlay"] .native-business-heading { display: none; }
+html[data-desktop-chrome="overlay"] .is-standalone .native-business-heading { display: contents; }
+html[data-desktop-chrome="overlay"] .native-business-identity { display: none; }
+html[data-desktop-chrome="overlay"]:has(.native-business-tools) .desktop-chrome-drag-region { padding-right: 262px; }
+html[data-desktop-chrome="overlay"] .native-business-heading .native-business-tools {
+  position: fixed;
+  z-index: 91;
+  top: 0;
+  right: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100% - 150px)) + 10px);
+  height: var(--desktop-chrome-height);
+  flex-wrap: nowrap;
+  gap: 3px;
+  padding-right: 10px;
+  -webkit-app-region: no-drag;
+}
+html[data-desktop-chrome="overlay"] .native-business-tools::after { content: ""; height: 16px; width: 1px; background: #425675; margin-left: 8px; }
+html[data-desktop-chrome="overlay"] .native-business-tools > button {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; height: 30px;
+  border: none; color: #dfeafb; background: transparent; border-radius: 6px;
+  font-size: 12px; font-weight: 500; cursor: pointer;
+}
+html[data-desktop-chrome="overlay"] .native-business-tools > button:hover,
+html[data-desktop-chrome="overlay"] .native-business-tools > button:focus-visible { background: #304966; color: white; }
+html[data-desktop-chrome="overlay"] .native-business-tools > button[aria-label="AI 助手"] svg { color: #83c8ff; }
+html[data-desktop-chrome="overlay"] .native-business-tools > button > span + span { color: #dfebfc; background-color: #304966; }
+html[data-desktop-chrome="overlay"] .domain-brand { display: none; }
+html[data-desktop-chrome="overlay"] .domain-rail { background: #12243d; padding-top: 9px; }
+html[data-desktop-chrome="overlay"] .module-sidebar-head { height: 60px; flex-basis: 60px; background: #fff; }
+html[data-desktop-chrome="overlay"] .module-sidebar-head small { display: none; }
+html[data-desktop-chrome="overlay"] .module-sidebar-head strong { font-size: 15px; }
+html[data-desktop-chrome="overlay"] .enterprise-shell .topbar { gap: 12px; padding-inline: 20px; box-shadow: none; }
+html[data-desktop-chrome="overlay"] .topbar-right { gap: 8px; }
+html[data-desktop-chrome="overlay"] .topbar :is(.module-toggle,.top-icon,.top-logout,.company-switch) { background: transparent; border-color: transparent; }
+html[data-desktop-chrome="overlay"] .topbar :is(.module-toggle,.top-icon,.top-logout,.company-switch):hover { background: #eff4fc; color: #175ab5; }
+html[data-desktop-chrome="overlay"] .topbar .company-switch { max-width: min(16vw,180px); }
+html[data-desktop-chrome="overlay"] .topbar .company-switch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-desktop-chrome="overlay"] .topbar .company-switch svg { flex-shrink: 0; }
+html[data-desktop-chrome="overlay"] .topbar .global-search { width: clamp(164px,17vw,300px); }
+html[data-desktop-chrome="overlay"] .topbar .system-status:not(.is-error) { color: #4e6479; white-space: nowrap; }
+@media (max-width: 1330px) {
+  html[data-desktop-chrome="overlay"] .topbar .system-status:not(.is-error) { display: none; }
+  html[data-desktop-chrome="overlay"] .enterprise-shell .topbar { padding-inline: 13px; }
+}
+@media (max-width: 1100px) {
+  html[data-desktop-chrome="overlay"] .enterprise-shell .topbar-right { gap: 4px; }
+  html[data-desktop-chrome="overlay"] .topbar .global-search { width: 156px; }
+}
+@media (max-width: 720px) {
+  html[data-desktop-chrome="overlay"]:has(.native-business-tools) .desktop-chrome-drag-region { padding-right: 170px; }
+  html[data-desktop-chrome="overlay"] .native-business-tools > button > span:first-of-type { display: none; }
+}

@@ -1,0 +1,475 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1783776564538,
+      "tag": "0000_adorable_omega_sentinel",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1783779166511,
+      "tag": "0001_daffy_proemial_gods",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1783781239755,
+      "tag": "0002_perpetual_hellion",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1783781308421,
+      "tag": "0003_faulty_human_robot",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1783961436078,
+      "tag": "0004_dazzling_ink",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1783963034526,
+      "tag": "0005_complete_maginty",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1783964317440,
+      "tag": "0006_chemical_shiver_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1783964621957,
+      "tag": "0007_brief_bedlam",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1783964840666,
+      "tag": "0008_little_marrow",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1783964882756,
+      "tag": "0009_famous_princess_powerful",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1783973801322,
+      "tag": "0010_demonic_mandroid",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1783974281984,
+      "tag": "0011_append_only_truncate",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1783975059538,
+      "tag": "0012_milky_agent_zero",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1783975598255,
+      "tag": "0013_brainy_the_anarchist",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1783975667746,
+      "tag": "0014_sharp_squadron_supreme",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1783976022623,
+      "tag": "0015_white_randall",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1783976375477,
+      "tag": "0016_neat_lake",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1783976710476,
+      "tag": "0017_opposite_kabuki",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1784015464408,
+      "tag": "0018_wandering_cassandra_nova",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1784016042100,
+      "tag": "0019_lonely_justin_hammer",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1784020937752,
+      "tag": "0020_notification_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1784043000000,
+      "tag": "0021_silver_maintenance_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1784046900000,
+      "tag": "0022_host_maintenance_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1784399247403,
+      "tag": "0023_legal_diamondback",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1784459066045,
+      "tag": "0024_lucky_steel_serpent",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1784460640296,
+      "tag": "0025_active_import_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1784460729260,
+      "tag": "0026_active_import_retry",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1784465202624,
+      "tag": "0027_stable_order_import_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1784602612706,
+      "tag": "0028_stale_stark_industries",
+      "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1784603439258,
+      "tag": "0029_green_pet_avengers",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1784608557516,
+      "tag": "0030_batch_inventory_dimensions",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1784624350776,
+      "tag": "0031_stale_ben_parker",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1793923200000,
+      "tag": "0032_purchase_order_receiving",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1793923200001,
+      "tag": "0033_sales_order_fulfillment",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1793923200002,
+      "tag": "0034_crm_pipeline",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1793923200003,
+      "tag": "0035_settlement_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1793923200004,
+      "tag": "0036_sales_quotations",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1793923200005,
+      "tag": "0037_inventory_returns",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1793923200006,
+      "tag": "0038_return_credit_refunds",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1793923200007,
+      "tag": "0039_production_material_flow",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1793961269411,
+      "tag": "0040_inventory_transfers",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1793961269412,
+      "tag": "0041_inventory_adjustment_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1793961269413,
+      "tag": "0042_inventory_transfer_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1793961269414,
+      "tag": "0043_order_create_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1793961269415,
+      "tag": "0044_order_history_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1793961269416,
+      "tag": "0045_historical_order_opening",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1793961269417,
+      "tag": "0046_migration_workspace",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1793961269418,
+      "tag": "0047_migration_link_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1793961269419,
+      "tag": "0048_inventory_opening",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1793961269420,
+      "tag": "0049_crm_mutation_idempotency",
+      "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1793961269421,
+      "tag": "0050_historical_order_migration",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1793961269422,
+      "tag": "0051_historical_order_group_validation",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1793961269423,
+      "tag": "0052_purchase_draft_revisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1793961269424,
+      "tag": "0053_production_draft_revisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1793961269425,
+      "tag": "0054_legacy_purchase_receipt_compatibility",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1793961269426,
+      "tag": "0055_inventory_stocktakes",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1793961269427,
+      "tag": "0056_purchase_close_remaining",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1793961269428,
+      "tag": "0057_production_material_returns",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1793961269429,
+      "tag": "0058_operation_request_recovery",
+      "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1793961269430,
+      "tag": "0059_purchase_receipt_immutability",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1793961269431,
+      "tag": "0060_sales_stock_reservations",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1793961269432,
+      "tag": "0061_warehouse_locations",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1794199949009,
+      "tag": "0062_ai_assistant_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1794200157524,
+      "tag": "0063_warehouse_finance_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1794204462969,
+      "tag": "0064_ai_assistant_diagnostics",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1794204462970,
+      "tag": "0065_employee_account_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1794204462971,
+      "tag": "0066_customer_inbox",
+      "breakpoints": true
+    }
+  ]
+}

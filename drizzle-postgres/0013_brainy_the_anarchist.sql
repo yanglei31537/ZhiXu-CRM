@@ -1,0 +1,2 @@
+ALTER TABLE "invoice_requests" DROP CONSTRAINT "invoice_requests_status_check";--> statement-breakpoint
+ALTER TABLE "invoice_requests" ADD CONSTRAINT "invoice_requests_status_check" CHECK ("invoice_requests"."status" IN ('requested','issued','rejected','cancelled','red_flushed'));

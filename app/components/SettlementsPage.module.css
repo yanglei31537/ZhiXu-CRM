@@ -1,0 +1,35 @@
+.scopeNote { display: flex; align-items: center; gap: 9px; padding: 11px 14px; border: 1px solid #dce6f3; background: #f5f8fd; border-radius: 8px; color: #5d708d; font-size: 12px; line-height: 1.6; }
+.scopeNote > svg { flex: 0 0 auto; }
+.accountNote { padding: 0 18px 14px; font-size: 12px; color: #768397; }
+.accountsTable { min-width: 800px; }
+.inflow { color: #237854; font-variant-numeric: tabular-nums; }
+.outflow { color: #b34e47; font-variant-numeric: tabular-nums; }
+.subText { display: block; margin-top: 5px; color: #8290a2; font-size: 11px; white-space: normal; overflow-wrap: anywhere; max-width: 260px; }
+.overdue { color: #c25542; }
+.spaced { margin-top: 16px; }
+.warning { padding: 12px 14px; margin: 14px 0; border: 1px solid #efd9b3; border-radius: 8px; background: #fff8eb; color: #93672a; font-size: 13px; line-height: 1.7; }
+.sourceSummary { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 14px; border: 1px solid #e2e8ef; border-radius: 8px; overflow: hidden; }
+.sourceSummary > div { display: flex; flex-direction: column; gap: 7px; padding: 13px; border-right: 1px solid #e2e8ef; background: #f8fafd; }
+.sourceSummary > div:last-child { border-right: 0; }
+.sourceSummary span { color: #7d8b9f; font-size: 11px; }
+.sourceSummary strong { color: #40516a; font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .sourceSummary { grid-template-columns: repeat(2, minmax(0, 1fr)); }.sourceSummary > div:nth-child(2n) { border-right: 0; }.sourceSummary > div:nth-child(-n+2) { border-bottom: 1px solid #e2e8ef; } }
+.pendingWarning { display: grid; gap: 6px; margin-bottom: 14px; padding: 12px 16px; border: 1px solid #e9bd5a; border-radius: 8px; background: #fff8e5; color: #754d00; line-height: 1.6; }
+.billSummary { min-width: 0; width: 100%; container-type: inline-size; container-name: bill-aging; }
+.billSummaryCard { min-width: 0; width: 100%; padding: 10px 12px; border: 1px solid #e2e8ef; border-radius: 8px; background: #f8fafd; }
+.billSummaryCard + .billSummaryCard { margin-top: 8px; }
+.billSummaryLine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; color: #627189; font-size: 12px; line-height: 1.5; }
+.billSummaryLine > strong { color: #354b6b; font-size: 14px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.billAgingGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #e2e8ef; }
+.billAgingCell { min-width: 0; display: grid; gap: 3px; line-height: 1.4; }
+.billAgingCell > span { color: #718098; font-size: 11px; }
+.billAgingCell > strong { color: #40516a; font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.billSummaryBasis { margin: 7px 0 0; color: #8290a2; font-size: 11px; line-height: 1.4; }
+@container bill-aging (min-width: 500px) { .billAgingGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container bill-aging (min-width: 840px) { .billAgingGrid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.discardOverlay { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; padding: 20px; overflow: auto; }
+.discardBackdrop { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: rgb(18 30 49 / 28%); }
+.discardCard { position: relative; width: min(440px, 100%); min-width: 0; max-height: 100%; overflow: auto; padding: 22px; border: 1px solid #dce4ee; border-radius: 10px; background: #fff; box-shadow: 0 16px 50px rgb(18 30 49 / 20%); }
+.discardCard h3 { margin: 0 0 12px; color: #253b59; font-size: 17px; }
+.discardCard p { margin: 0; color: #627189; font-size: 13px; line-height: 1.7; }
+.discardActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 20px; }

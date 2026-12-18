@@ -1,0 +1,67 @@
+.card {
+  margin: 12px 0;
+  padding: 14px;
+  border: 1px solid #d5e1f1;
+  border-radius: 12px;
+  background: #f8faff;
+  color: #243c5d;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.heading, .actions, .search, .card button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.heading { color: #26518f; }
+.heading strong { margin-right: auto; font-size: 14px; }
+.sender { margin-top: 7px; color: #506682; }
+.card button {
+  padding: 7px 10px;
+  font: inherit;
+  font-weight: 600;
+  border: 1px solid #bfcee3;
+  background: white;
+  color: #2c5288;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.card button:disabled { opacity: .55; cursor: default; }
+.card button:hover:enabled { background: #edf4ff; }
+.card fieldset { border: 0; min-width: 0; margin: 0; padding: 0; }
+.card label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 9px; min-width: 0; }
+.card label > span { display: flex; align-items: center; justify-content: space-between; }
+.card input, .card select, .card textarea {
+  padding: 8px;
+  border: 1px solid #c6d4e7;
+  border-radius: 7px;
+  box-sizing: border-box;
+  background: #fff;
+  color: #1d3453;
+  font: inherit;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.card textarea { resize: vertical; min-height: 88px; max-height: 50vh; font-size: 13px; line-height: 1.75; }
+.card input:focus, .card textarea:focus { outline: 2px solid #7a99dd; outline-offset: 1px; }
+.search { align-items: flex-end; }
+.search label { flex: 1; }
+.search button { white-space: nowrap; }
+.card small, .hint { display: block; color: #627590; font-size: 11px; }
+.hint, .actions { margin-top: 10px; }
+.actions { flex-wrap: wrap; }
+.actions button.primary { margin-left: auto; background: #285db8; color: white; border-color: #285db8; }
+.actions button.primary:hover:enabled { background: #19499a; }
+.review, .warning, .done, .error { padding: 9px 11px; border-radius: 8px; margin-top: 10px; }
+.review { background: #e9f1ff; color: #214b88; }
+.warning { background: #fff4df; color: #885211; }
+.warning button { display: inline-flex; margin-left: 6px; padding: 4px 8px; }
+.error { background: #fff1ed; color: #a32e20; }
+.done { background: #edf9f4; color: #166444; }
+@media (max-width: 425px) {
+  .card { padding: 10px; }
+  .actions button.primary { width: 100%; justify-content: center; }
+}

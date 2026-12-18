@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+  <title>智序 · 公司连接</title>
+  <style>
+    :root { font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif; color: #21334f; background: #f3f6fb; font-size: 14px; }
+    * { box-sizing: border-box; } body { margin: 0; } [hidden] { display: none !important; }
+    header { position: fixed; inset: 0 0 auto; height: 44px; background: #12243d; border-bottom: 1px solid #12243d; z-index: 10; }
+    header div { height: 44px; width: env(titlebar-area-width, calc(100% - 150px)); margin-left: env(titlebar-area-x, 0px); display: flex; align-items: center; padding: 0 18px; gap: 14px; -webkit-app-region: drag; user-select: none; }
+    header strong { color: #f4f8ff; letter-spacing: 2px; } header span { font-size: 12px; color: #bfd0e6; }
+    main { max-width: 900px; margin: auto; padding: 72px 32px 28px; }
+    .heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+    h1 { font-size: 25px; margin: 0 0 8px; } p { color: #65748b; line-height: 1.75; margin: 0; }
+    .badge { background: #e7f1ff; color: #1575ce; font-size: 12px; border: 1px solid #c9def7; padding: 5px 10px; border-radius: 20px; white-space: nowrap; }
+    section { background: white; border: 1px solid #dfe7f1; border-radius: 12px; padding: 24px; margin-bottom: 18px; }
+    h2 { font-size: 16px; margin: 0 0 16px; } label.field { display: block; font-weight: 600; margin-bottom: 9px; }
+    input[type=url] { width: 100%; font: inherit; font-family: 'Segoe UI', sans-serif; padding: 11px 12px; border: 1px solid #bfcde0; border-radius: 7px; outline: none; }
+    input[type=url]:focus { border-color: #2188ee; box-shadow: 0 0 0 3px #2188ee15; }
+    input[aria-invalid=true] { border-color: #cf4a4a; }
+    .muted { font-size: 12px; color: #6f7f94; margin-top: 8px; }
+    .check { display: flex; gap: 8px; align-items: flex-start; color: #78603c; font-size: 12px; line-height: 1.7; margin-top: 14px; }
+    .check input { margin-top: 4px; }
+    .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+    button { font: inherit; border: 1px solid #ccd9e9; background: #fff; color: #31628f; border-radius: 7px; padding: 9px 15px; cursor: pointer; }
+    button.primary { color: white; background: #187cdb; border-color: #187cdb; }
+    button:disabled { opacity: .55; cursor: wait; } button:focus-visible { outline: 3px solid #92c6f8; outline-offset: 2px; }
+    #result, #network-result { line-height: 1.75; margin-top: 14px; padding: 10px 13px; background: #edf7ef; border-radius: 7px; color: #28673d; }
+    #result[data-error=true], #network-result[data-error=true] { background: #fff1f1; color: #b63838; }
+    .facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px; line-height: 1.7; } .facts dt { color: #72829b; } .facts dd { margin: 0; word-break: break-all; }
+    .address-list { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .address-list button { font-size: 12px; padding: 7px 10px; }
+    .footnote { padding: 0 2px; font-size: 12px; }
+    @media (max-width: 680px) { main { padding: 65px 16px 20px; } section { padding: 18px; } .heading { align-items: flex-start; } .facts { grid-template-columns: 95px minmax(0, 1fr); } }
+  </style>
+</head>
+<body>
+  <header><div><strong>智序</strong><span id="caption">公司连接</span></div></header>
+  <main data-zhixu-connection>
+    <div class="heading"><div><h1 id="title">连接公司服务器</h1><p id="subtitle">使用管理员提供的服务器地址或连接文件。</p></div><span class="badge" id="edition">员工端</span></div>
+    <section>
+      <h2>公司服务器</h2>
+      <label class="field" for="server-url">访问地址</label>
+      <input id="server-url" type="url" autocomplete="off" spellcheck="false" placeholder="https://192.168.1.10" aria-describedby="address-help result">
+      <p class="muted" id="address-help">填写服务器电脑的地址，不是员工自己电脑的地址。</p>
+      <label class="check"><input id="allow-http" type="checkbox"><span>仅可信公司内网：我了解 HTTP 不加密，允许使用管理员已配置好的 HTTP 地址。此选项不会修改服务器。</span></label>
+      <div class="buttons">
+        <button id="connect" class="primary" type="button">连接并进入</button>
+        <button id="test" type="button">测试连接</button>
+        <button id="import" type="button">导入公司连接文件</button>
+        <button id="save" type="button">保存地址</button>
+      </div>
+      <div id="result" role="status" aria-live="polite" hidden></div>
+      <p class="muted" id="active-address" hidden></p>
+    </section>
+    <section id="server-panel" hidden>
+      <h2>本机服务器</h2>
+      <div class="buttons" style="margin-top:0;margin-bottom:14px"><button id="configure-lan" class="primary" type="button">一键配置内网</button></div>
+      <div id="network-result" role="status" aria-live="polite" hidden></div>
+      <p class="muted">自动识别当前内网 IP、配置 HTTPS 和本机防火墙、启用服务自启动。需 Windows 管理员授权，会短暂重启服务。</p>
+      <dl class="facts"><dt>安装状态</dt><dd id="installation">正在读取…</dd><dt>局域网地址</dt><dd id="lan-addresses">正在读取…</dd><dt>共享方式</dt><dd>所有员工连接上方同一地址，数据统一保存到服务器。</dd></dl>
+      <div id="installed-addresses" class="address-list"></div>
+      <div class="buttons"><button id="export" type="button">导出员工连接文件</button><button id="maintenance" type="button">服务器运维中心</button><button id="install" type="button">安装公司服务器</button></div>
+      <p class="muted">不是公网映射，不修改路由器或固定 IP。换网络或 IP 变化后可重新配置。员工 HTTPS 证书信任仍需单独部署；配置完成不代表已验证其他设备。</p>
+    </section>
+    <p class="footnote" id="footer">员工端不安装数据库，不保存独立业务副本；每位员工仍需使用自己的账号登录。</p>
+  </main>
+</body>
+</html>

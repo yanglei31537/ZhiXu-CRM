@@ -1,0 +1,32 @@
+.workspace { min-width: 0; max-width: 100%; }
+.workspace > :global(.panel) { min-width: 0; max-width: 100%; }
+.workspace > :global(.section-heading), .workspace > :global(.section-heading) > :global(.button-row) { flex-wrap: wrap; }
+.toolbar { flex-wrap: wrap; gap: 10px; }
+.toolbar > form { flex: 1 1 240px; min-width: 0; max-width: 460px; }
+.toolbar > form input { flex: 1 1 auto; min-width: 0; }
+.toolbar > form button { white-space: nowrap; flex-shrink: 0; }
+.toolbar > :global(.button-row) { flex-wrap: wrap; min-width: 0; }
+.pipeline { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.pipeline button { background: #fff; border: 1px solid #dfe7ef; border-radius: 10px; text-align: left; padding: 16px; display: flex; flex-direction: column; gap: 7px; color: #475569; cursor: pointer; }
+.pipeline button strong { font-size: 26px; color: #172b4d; }
+.pipeline button small { font-size: 12px; overflow-wrap: anywhere; }
+.pipeline button.selectedStage { border-color: #2563eb; background: #eff6ff; }
+.overdue { color: #c2410c; font-weight: 600; }
+.modal { max-width: 1020px; outline: none; }
+.detail { display: flex; flex-direction: column; gap: 18px; }
+.detail h3 { display: flex; align-items: center; gap: 7px; margin: 12px 0; font-size: 15px; }
+.content { white-space: pre-wrap; background: #f8fafc; padding: 16px; border-radius: 8px; }
+.activity { display: flex; width: 100%; justify-content: space-between; align-items: center; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; padding: 12px; margin: 6px 0; text-align: left; cursor: pointer; }
+.activity:hover { background: #eff6ff; }
+.activity small { display: block; color: #64748b; margin-top: 5px; }
+.version { padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; margin: 6px 0; }
+.version summary { cursor: pointer; font-size: 13px; }
+.version summary small { display: block; color: #64748b; padding-top: 6px; }
+.snapshot { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 15px; }
+.snapshot div { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+.snapshot span { color: #64748b; font-size: 12px; }
+.snapshot strong { font-size: 13px; font-weight: 500; white-space: pre-wrap; }
+.jump { display: flex; align-items: center; gap: 8px; }
+.jump input { width: 64px; padding: 6px; border: 1px solid #dfe7ef; border-radius: 5px; }
+@media(max-width: 1000px) { .pipeline { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media(max-width: 600px) { .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); } .snapshot { grid-template-columns: 1fr; } .activity { align-items: flex-start; gap: 10px; } }

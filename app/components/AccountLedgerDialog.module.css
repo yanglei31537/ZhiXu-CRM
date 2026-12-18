@@ -1,0 +1,23 @@
+.card { width: min(1280px, calc(100vw - 48px)); max-width: 1280px; max-height: calc(100dvh - 48px); display: flex; flex-direction: column; min-width: 0; }
+.inline { min-width: 0; width: 100%; }
+.heading { flex: 0 0 auto; padding: 18px 22px; }
+.heading small { color: #758396; }
+.body { min-width: 0; overflow: auto; padding: 0 22px 20px; }
+.note { font-size: 12px; line-height: 1.7; color: #6b7c90; margin: 12px 0; }
+.filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 14px; }
+.filters label { display: grid; gap: 5px; color: #607087; font-size: 12px; }
+.filters input { min-height: 34px; border: 1px solid #d6e0ec; padding: 4px 7px; border-radius: 5px; }
+.summary { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); border: 1px solid #dce5ef; border-radius: 7px; background: #f6f9fd; }
+.summary > div { min-width: 0; padding: 12px; display: flex; flex-direction: column; gap: 7px; border-right: 1px solid #dce5ef; }
+.summary > div:last-child { border-right: 0; }
+.summary span, .summary small { font-size: 11px; color: #6a7d94; }
+.summary strong { font-size: 15px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.error { color: #a33c36; background: #fff1ef; border: 1px solid #f0ceca; padding: 10px; border-radius: 5px; }
+.message { color: #287950; background: #effbf3; padding: 10px; }
+.link { padding: 0; border: 0; background: transparent; color: #2477b9; cursor: pointer; text-align: left; }
+.body td small { display: block; font-size: 10px; color: #7e8a9a; }
+.pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; font-size: 12px; }
+.pagination form { display: flex; align-items: center; gap: 5px; }
+.pagination input { width: 52px; margin-left: 5px; }
+.pagination button, .pagination select, .pagination input { border: 1px solid #d9e3ee; background: white; color: #486078; border-radius: 4px; padding: 5px; }
+@media(max-width: 780px) { .card { width: calc(100vw - 16px); max-height: calc(100dvh - 16px); }.summary { grid-template-columns: repeat(2,minmax(0,1fr)); }.body { padding: 0 12px 14px; } }

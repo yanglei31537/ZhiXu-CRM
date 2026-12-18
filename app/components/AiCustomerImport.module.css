@@ -1,0 +1,59 @@
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #d8e4f4;
+  border-radius: 12px;
+  background: #fff;
+  color: #344969;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.head, .file, .confirm, .box button, .success strong, .progress {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.box button {
+  flex-shrink: 0;
+  padding: 7px 10px;
+  border: 1px solid #cfdcf6;
+  border-radius: 7px;
+  background: #f6f9ff;
+  color: #315db4;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+.box button:hover:enabled { background: #ecf3ff; }
+.head { font-size: 14px; color: #294b84; }
+.head button { margin-left: auto; background: transparent; padding: 4px; border: none; color: #6681a4; }
+.hint, .sample > :first-child, .file span { color: #637490; }
+.file span, .mapping label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stats { color: #344969; font-weight: 600; }
+.stats span { color: #985c18; }
+.mapping, .error { max-height: 160px; overflow-y: auto; overscroll-behavior: contain; }
+.mapping { display: grid; gap: 5px; padding: 3px; }
+.mapping label { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 6px; min-width: 0; }
+.mapping select { width: 100%; min-width: 0; }
+.sample, .error, .success { display: grid; gap: 4px; padding: 10px; border-radius: 7px; }
+.sample { background: #f5f8fd; }
+.error { color: #933e33; background: #fff3f1; }
+.error button { justify-self: start; margin-top: 4px; }
+.success { color: #196349; background: #eaf8f1; }
+.success strong { font-size: 14px; }
+.confirm { justify-content: space-between; flex-wrap: wrap; color: #536887; }
+.confirm button { color: #fff; background: #3561c7; border-color: transparent; }
+.confirm button:hover:enabled { background: #254fae; }
+.progress { color: #416bd2; }
+@media (prefers-reduced-motion: no-preference) {
+  .progress svg { animation: spin 1s linear infinite; }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 410px) {
+  .box { padding: 10px; }
+  .mapping label { grid-template-columns: minmax(0, .8fr) minmax(0, 1.3fr); }
+}

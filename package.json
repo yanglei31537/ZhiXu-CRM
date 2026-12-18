@@ -1,0 +1,59 @@
+{
+  "name": "zhixu-enterprise-management",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "desktop": "electron desktop/main.mjs",
+    "desktop:server": "electron desktop/server.mjs",
+    "desktop:employee": "electron desktop/employee.mjs",
+    "desktop:runtime": "node node_modules/electron/install.js",
+    "dev": "next dev --hostname 0.0.0.0",
+    "build": "node scripts/build-data-engine.mjs --optional && next build && node scripts/prepare-standalone.mjs",
+    "build:rust": "node scripts/build-data-engine.mjs",
+    "test:rust": "npm run build:rust && cargo test --locked --manifest-path native/zhixu-data/Cargo.toml && node --test tests/migration-data-engine.test.mjs",
+    "start": "node .next/standalone/server.js",
+    "test": "npm run build && node --experimental-strip-types --test tests/*.test.mjs",
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .vinext --ignore-pattern worker",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "demo:seed-customer-org": "node --env-file=.env scripts/seed-customer-organization-examples.mjs --confirm-seed-examples"
+  },
+  "dependencies": {
+    "@langchain/langgraph": "^1.7.2",
+    "ali-oss": "^6.23.0",
+    "dockview-react": "8.8.3",
+    "drizzle-orm": "0.45.2",
+    "exceljs": "4.4.0",
+    "imapflow": "2.15.0",
+    "jszip": "3.10.1",
+    "lucide-react": "^0.468.0",
+    "next": "16.4.5",
+    "nodemailer": "10.3.1",
+    "pg": "^8.16.3",
+    "postal-mime": "4.2.1",
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.2.1",
+    "@types/node": "22.19.19",
+    "@types/pg": "^8.15.5",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "drizzle-kit": "0.31.10",
+    "electron": "45.2.3",
+    "eslint": "9.39.4",
+    "eslint-config-next": "16.4.5",
+    "tailwindcss": "4.2.1",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "postcss": "8.5.32",
+    "uuid": "11.1.1"
+  },
+  "type": "module",
+  "license": "SEE LICENSE IN LICENSE"
+}

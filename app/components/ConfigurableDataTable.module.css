@@ -1,0 +1,60 @@
+.root { min-width: 0; max-width: 100%; width: 100%; }
+.viewport { min-width: 0; width: 100%; max-width: 100%; overflow: auto; position: relative; isolation: isolate; }
+.table { border-collapse: separate !important; border-spacing: 0 !important; table-layout: fixed !important; }
+.table > thead > tr > th, .table > tbody > tr > td { box-sizing: border-box; }
+.table .cell { overflow: hidden; text-overflow: ellipsis; vertical-align: middle; padding: 10px 12px; border-right: 1px solid #e8edf4; }
+.cellContent { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.cellContent > * { max-width: 100%; }
+.table > thead > tr > .cell { background: #edf5ff; color: #53667f; font-weight: 600; white-space: nowrap; }
+.table > tbody > tr { background: #fff; }
+.table > tbody > tr:nth-child(even) { background: #fafbfd; }
+.table > tbody > tr:hover { background: #f0f6ff; }
+.table > tbody > tr > .frozen { z-index: 2; background: inherit; box-shadow: 1px 0 #dfe6ef; }
+.table > thead > tr > .frozen { z-index: 3; box-shadow: 1px 0 #dfe6ef; }
+.table .settingsCell { padding: 0 !important; background: #fff; border-left: 1px solid #e0e7f0; box-sizing: border-box; }
+/* Only the real settings control is pinned. Empty body cells must not overlay
+   the last visible action button when the table is scrolled horizontally. */
+.table > thead > tr > .settingsCell { position: sticky; right: 0; background: #edf5ff; z-index: 5; }
+.settingsButton { width: 32px; height: 32px; margin: auto; display: grid; place-items: center; border: 0; border-radius: 6px; color: #2d6ed5; background: transparent; cursor: pointer; }
+.settingsButton:hover { background: #dceafe; }
+.table .empty { padding: 0; color: #8190a3; text-align: center; white-space: normal; }
+.emptyContent { position: sticky; left: 0; max-width: 100%; padding: 30px 20px; box-sizing: border-box; }
+.notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; color: #2a7060; background: #edf9f5; font-size: 12px; }
+.notice button { border: 0; background: transparent; color: inherit; cursor: pointer; display: grid; place-items: center; }
+.modal { width: min(860px, calc(100vw - 28px)); max-height: calc(100dvh - 32px); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+.modalHeader { display: flex; justify-content: space-between; align-items: center; gap: 15px; padding: 18px 22px; border-bottom: 1px solid #e3eaf3; }
+.modalHeader h2 { margin: 0; font-size: 18px; color: #263750; }
+.form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 0 20px; }
+.tools { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 0; flex: 0 0 auto; }
+.tools > span { font-size: 12px; color: #768499; }
+.settingsScroll { min-height: 0; overflow: auto; border: 1px solid #dfe6f0; }
+.settingsHead, .settingsRow { display: grid; grid-template-columns: 76px minmax(140px, 1fr) 110px 80px 80px; gap: 12px; align-items: center; padding: 10px 14px; }
+.settingsHead { position: sticky; top: 0; z-index: 1; background: #edf5ff; color: #61728a; font-size: 12px; font-weight: 600; }
+.settingsRow { border-top: 1px solid #e8edf4; background: #fff; min-height: 58px; }
+.settingsRow:nth-child(odd) { background: #fafbfd; }
+.move { display: flex; gap: 5px; }
+.move button { display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid #dbe4f0; border-radius: 5px; background: #fff; color: #55708e; cursor: pointer; }
+.move button:disabled { opacity: .35; cursor: not-allowed; }
+.columnTitle { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.columnTitle strong { font-size: 13px; color: #35465d; overflow-wrap: anywhere; }
+.columnTitle small { color: #8a99aa; font-size: 11px; }
+.widthInput { display: flex; align-items: center; gap: 5px; }
+.widthInput input { width: 76px; min-width: 0; min-height: 34px; border: 1px solid #d5dfed; border-radius: 5px; padding: 6px 8px; background: #fff; color: #34455e; font-size: 13px; }
+.widthInput span { color: #8492a5; font-size: 12px; }
+.toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #5c6f87; cursor: pointer; }
+.toggle input { accent-color: #2d70d6; width: 16px; height: 16px; }
+.toggle:has(input:disabled) { opacity: .55; cursor: default; }
+.error { margin: 0 0 10px; color: #b33838; padding: 9px 12px; background: #fff1f1; font-size: 13px; }
+.warning { margin: 0 0 10px; color: #8a621d; padding: 9px 12px; background: #fff9e9; font-size: 12px; }
+.footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 0; flex: 0 0 auto; }
+@media (max-width: 640px) {
+  .modal { width: calc(100vw - 12px); max-height: calc(100dvh - 12px); }
+  .modalHeader { padding: 14px; }
+  .form { padding: 0 12px; }
+  .tools { align-items: flex-start; }
+  .tools > span { max-width: 55%; }
+  .settingsHead { display: none; }
+  .settingsRow { grid-template-columns: 68px minmax(100px, 1fr) 76px; gap: 9px; }
+  .widthInput { grid-column: 2; grid-row: span 1; }
+  .toggle { justify-content: flex-start; }
+}

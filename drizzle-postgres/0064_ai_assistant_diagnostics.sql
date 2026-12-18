@@ -1,0 +1,1 @@
+ALTER TABLE "ai_tasks" ADD COLUMN "diagnostic_json" jsonb;

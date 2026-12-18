@@ -1,0 +1,22 @@
+.trace { min-width: 0; margin: 14px 0; border: 1px solid #d4e2f0; border-radius: 10px; padding: 14px; background: #f7fbff; color: #334155; }
+.heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.heading strong { color: #215584; }
+.heading span, .note, .hash { font-size: 12px; color: #64748b; }
+.summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; margin: 14px 0; }
+.summary div { min-width: 0; }
+.summary dt { color: #64748b; font-size: 12px; margin-bottom: 4px; }
+.summary dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.note { margin: 8px 0; line-height: 1.6; }
+.trace details { margin-top: 10px; }
+.trace summary { cursor: pointer; font-size: 13px; color: #2e628a; }
+.scroll { max-width: 100%; max-height: 280px; overflow: auto; margin-top: 8px; border: 1px solid #dce6ef; background: #fff; }
+.scroll table { width: 100%; min-width: 580px; border-collapse: collapse; font-size: 12px; }
+.scroll th, .scroll td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #e5edf4; overflow-wrap: anywhere; }
+.scroll th { position: sticky; top: 0; background: #edf4fa; font-weight: 600; }
+.hash { display: block; margin-top: 12px; overflow-wrap: anywhere; }
+.pager { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 8px; font-size: 12px; color: #64748b; }
+.pagerActions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.pagerActions button { white-space: nowrap; }
+.pagerActions select, .pagerActions input { padding: 5px 7px; border: 1px solid #d4e2f0; border-radius: 4px; background: #fff; color: #334155; }
+.pagerActions input { width: 58px; }
+.pagerActions label { display: flex; align-items: center; gap: 4px; }

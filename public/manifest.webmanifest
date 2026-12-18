@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "智序企业管理系统",
+  "short_name": "智序",
+  "description": "客户、订单、税务与报表管理",
+  "lang": "zh-CN",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f7fb",
+  "theme_color": "#174a7e",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
