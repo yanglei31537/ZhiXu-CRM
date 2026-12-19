@@ -272,6 +272,14 @@ function Assert-CaddyRequestBodySupport([string]$Executable) {
 {
     admin off
     auto_https off
+    servers {
+        timeouts {
+            read_header 15s
+            read_body 5m
+            idle 90s
+        }
+        max_header_size 64KiB
+    }
 }
 http://127.0.0.1:18080 {
     request_body {

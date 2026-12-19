@@ -55,10 +55,16 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 const LOGIN_RATE_WINDOW_MS = 5 * 60_000;
 const LOGIN_RATE_BLOCK_MS = 10 * 60_000;
 const LOGIN_RATE_MAX_ATTEMPTS = 20;
+const MAX_ACTIVE_LOGINS = 8;
+const MAX_RATE_ENTRIES = 10_000;
 const loginRateStore = globalThis as typeof globalThis & {
-  __systemManagementLoginRates?: Map<string, { count: number; windowStartedAt: number; blockedUntil: number }>;
+  __systemManagementLoginRates?: Map<string, { count: number; windowStartedAt: number }>;
+  __systemManagementLoginCooldowns?: Map<string, number>;
+  __systemManagementActiveLogins?: number;
 };
 loginRateStore.__systemManagementLoginRates ??= new Map();
+loginRateStore.__systemManagementLoginCooldowns ??= new Map();
+loginRateStore.__systemManagementActiveLogins ??= 0;
 
 export class AuthError extends Error {
   constructor(
@@ -242,7 +248,21 @@ export async function authenticateCredentials(request: Request, identifier: stri
   if (!normalized || normalized.length > 254 || !password || password.length > 256) {
     throw new AuthError("用户名或密码错误", 401, "invalid_credentials");
   }
+  // Bound concurrent database and password work without retaining a waiting queue.
+  const active = loginRateStore.__systemManagementActiveLogins ?? 0;
+  if (active >= MAX_ACTIVE_LOGINS) {
+    throw new AuthError("登录服务繁忙，请稍后再试", 429, "login_busy", 2);
+  }
   reserveLoginAttempt(request);
+  loginRateStore.__systemManagementActiveLogins = active + 1;
+  try {
+    return await completeLogin(request, normalized, password, remember);
+  } finally {
+    loginRateStore.__systemManagementActiveLogins -= 1;
+  }
+}
+
+async function completeLogin(request: Request, normalized: string, password: string, remember: boolean) {
   const db = await ensureDatabase();
   const row = await db.prepare(`SELECT id,username,display_name,email,phone,password_hash,must_change_password,
       failed_login_attempts,locked_until,global_role,status,temporary_password_expires_at
@@ -433,30 +453,37 @@ function clientIpHash(request: Request) {
 
 function reserveLoginAttempt(request: Request) {
   const key = clientIpHash(request) ?? "no-forwarded-client-ip";
-  const rates = loginRateStore.__systemManagementLoginRates as Map<string, { count: number; windowStartedAt: number; blockedUntil: number }>;
+  const rates = loginRateStore.__systemManagementLoginRates!;
+  const cooldowns = loginRateStore.__systemManagementLoginCooldowns!;
   const now = Date.now();
+  // Fixed-duration cooldowns expire in insertion order. Retire at most one
+  // stale entry per attempt, without scanning the entire store under load.
+  const oldest = cooldowns.entries().next().value;
+  if (oldest && oldest[1] <= now) cooldowns.delete(oldest[0]);
+  const until = cooldowns.get(key);
+  if (until !== undefined) {
+    if (until > now) {
+      throw new AuthError("登录请求过于频繁，请稍后再试", 429, "login_rate_limited", Math.ceil((until - now) / 1000));
+    }
+    cooldowns.delete(key);
+  }
   let entry = rates.get(key);
   if (!entry || now - entry.windowStartedAt >= LOGIN_RATE_WINDOW_MS) {
-    entry = { count: 0, windowStartedAt: now, blockedUntil: 0 };
-  }
-  if (entry.blockedUntil > now) {
-    throw new AuthError("登录请求过于频繁，请稍后再试", 429, "login_rate_limited", Math.ceil((entry.blockedUntil - now) / 1000));
+    if (entry) rates.delete(key);
+    entry = { count: 0, windowStartedAt: now };
+    if (rates.size + cooldowns.size >= MAX_RATE_ENTRIES) {
+      const evict = rates.keys().next().value;
+      if (evict === undefined) throw new AuthError("登录服务繁忙，请稍后再试", 429, "login_busy", 2);
+      rates.delete(evict);
+    }
+    rates.set(key, entry);
   }
   entry.count += 1;
   if (entry.count > LOGIN_RATE_MAX_ATTEMPTS) {
-    entry.blockedUntil = now + LOGIN_RATE_BLOCK_MS;
-    rates.set(key, entry);
+    rates.delete(key);
+    cooldowns.set(key, now + LOGIN_RATE_BLOCK_MS);
     throw new AuthError("登录请求过于频繁，请稍后再试", 429, "login_rate_limited", LOGIN_RATE_BLOCK_MS / 1000);
   }
-  rates.set(key, entry);
-  if (rates.size > 10_000) {
-    for (const [candidate, value] of rates) {
-      if (value.blockedUntil <= now && now - value.windowStartedAt >= LOGIN_RATE_WINDOW_MS) rates.delete(candidate);
-      if (rates.size <= 9_000) break;
-    }
-    if (rates.size > 10_000) rates.delete(rates.keys().next().value as string);
-  }
-  return key;
 }
 
 function trustedOrigins(request: Request) {

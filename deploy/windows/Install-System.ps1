@@ -807,6 +807,12 @@ function Write-Caddyfile($Paths, [string[]]$Addresses) {
     # 访问未开放的 UDP 443 后出现 ERR_SSL_PROTOCOL_ERROR。
     servers {
         protocols h1 h2
+        timeouts {
+            read_header 15s
+            read_body 5m
+            idle 90s
+        }
+        max_header_size 64KiB
     }
 }
 

@@ -1,5 +1,6 @@
 import { authPayload, authenticateCredentials, AuthError, requireMutationOrigin, sessionCookieHeader } from "../../../../lib/auth";
 import { jsonError } from "../../../../db/runtime";
+import { readBoundedJsonRequest } from "../../../../lib/bounded-json-request";
 
 export async function POST(request: Request) {
   try {
@@ -21,9 +22,9 @@ export async function POST(request: Request) {
 }
 
 async function readPayload(request: Request) {
-  try {
-    return await request.json() as Record<string, unknown>;
-  } catch {
-    throw new AuthError("请求内容不是有效的 JSON", 400, "invalid_request");
+  const body = await readBoundedJsonRequest(request, 8 * 1024);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new AuthError("登录信息格式不正确", 400, "invalid_request");
   }
+  return body as Record<string, unknown>;
 }
