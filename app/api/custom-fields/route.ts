@@ -1,14 +1,17 @@
+import { fieldPermissions } from "../../../lib/business-field-types";
+import { parseFieldRule } from "../../../lib/sales-field-rules";
 import { randomUUID } from "node:crypto";
 import { ensureDatabase, jsonError } from "../../../db/runtime";
 import { AuthError, requireCompanyPermission, requireMutationOrigin, type CompanyPermission } from "../../../lib/auth";
 import {
-  assertOnlyKeys, boundedStringArray, enumValue, jsonRecord, noStore, plainObject,
+  assertReportableField, assertOnlyKeys, boundedStringArray, enumValue, jsonRecord, noStore, plainObject,
   positiveInteger, requiredText, safeAuditJson,
 } from "../../../lib/enterprise-api-security";
 
 const ENTITY_TYPES = [
   "customer_group", "customer", "customer_org_unit", "order", "order_item", "product_category", "product_brand",
   "supplier", "product", "company_department", "employee", "warehouse", "warehouse_location", "inventory_document", "inventory_document_line",
+  "quotation", "quotation_item", "contact", "opportunity", "activity", "purchase_order", "purchase_receipt", "production_bom", "production_work", "transfer", "opening", "cash_account", "settlement_bill", "settlement_payment", "shipment", "reservation", "sales_return", "purchase_return", "invoice_request", "migration_project", "intake_review",
 ] as const;
 const DATA_TYPES = ["text", "number", "date", "datetime", "boolean", "select", "multi_select"] as const;
 
@@ -25,7 +28,12 @@ export async function GET(request: Request) {
       company_department: "departments.read", employee: "employees.read",
       customer_group: "customers.read", customer: "customers.read", customer_org_unit: "customers.read", order: "orders.read", order_item: "orders.read",
     };
-    await requireCompanyPermission(request, companyId, entityType ? businessReadPermission[entityType] : "custom_fields.read");
+    if (entityType==="intake_review") {
+      const {permissions} = await requireCompanyPermission(request,companyId,"company.read");
+      if (!permissions.includes("intake.create") && !permissions.includes("reviews.read")) throw new AuthError("无权查看采集字段",403,"permission_denied");
+    } else if (entityType && Object.hasOwn(fieldPermissions,entityType)) {
+      for (const permission of fieldPermissions[entityType as keyof typeof fieldPermissions]) await requireCompanyPermission(request,companyId,permission);
+    } else await requireCompanyPermission(request, companyId, entityType ? businessReadPermission[entityType] : "custom_fields.read");
     const filters = ["company_id=?"];
     const bindings: Array<string | number> = [companyId];
     if (entityType) { filters.push("entity_type=?"); bindings.push(entityType); }
@@ -52,7 +60,7 @@ export async function POST(request: Request) {
   try {
     requireMutationOrigin(request);
     const payload = plainObject(await request.json());
-    assertOnlyKeys(payload, ["companyId", "entityType", "fieldKey", "label", "dataType", "required", "searchable", "aiAliases", "options", "validation", "status", "sortOrder"]);
+    assertOnlyKeys(payload, ["companyId", "entityType", "fieldKey", "label", "dataType", "required", "searchable", "aiAliases", "options", "validation", "calculation", "status", "sortOrder"]);
     const companyId = positiveInteger(payload.companyId, "\u516c\u53f8");
     const auth = await requireCompanyPermission(request, companyId, "custom_fields.manage");
     const entityType = normalizeEntityType(payload.entityType);
@@ -66,6 +74,8 @@ export async function POST(request: Request) {
     const aiAliases = boundedStringArray(payload.aiAliases, "AI \u522b\u540d", 30, 100);
     const options = parseOptions(payload.options, dataType);
     const validation = parseValidation(payload.validation, dataType);
+    const rule = parseFieldRule(entityType, dataType, options, payload.calculation);
+    if (rule.kind !== "record") { assertReportableField(fieldKey,label); validation.calculation = rule; }
     const status = payload.status == null || payload.status === "" ? "active" : enumValue(payload.status, ["active", "archived"] as const, "\u72b6\u6001");
     const sortOrder = integerValue(payload.sortOrder, 0, "\u6392\u5e8f");
     const db = await ensureDatabase();
@@ -82,7 +92,7 @@ export async function POST(request: Request) {
       await transaction.prepare(`INSERT INTO audit_logs
         (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,'create','custom_field_definition',?,?)`)
         .bind(companyId, auth.user.id, auth.user.displayName, String(inserted.id), safeAuditJson({
-          entityType, fieldKey, label, dataType, required, searchable, aiAliases, optionCount: options.length,
+          entityType, fieldKey, label, dataType, required, searchable, aiAliases, optionCount: options.length, calculation:rule.kind,
         })).run();
       return inserted;
     });
@@ -91,6 +101,7 @@ export async function POST(request: Request) {
       options, validation, status, sortOrder, revision: Number(row.revision), generatedFieldKey,
     } }, { status: 201 });
   } catch (error) {
+    if (error instanceof RangeError) return Response.json({error:error.message},{status:400});
     if ((error as { code?: string }).code === "23505") return Response.json({ error: "\u5f53\u524d\u5bf9\u8c61\u5df2\u5b58\u5728\u76f8\u540c\u5b57\u6bb5\u952e" }, { status: 409 });
     return jsonError(error);
   }

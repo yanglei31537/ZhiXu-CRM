@@ -1,0 +1,52 @@
+.routing,
+.importBar {
+  margin: 14px 0 18px;
+  padding: 15px;
+  border: 1px solid var(--line, #dce3e3);
+  background: #f8fbfa;
+  color: var(--ink, #202e32);
+  font-size: 12px;
+}
+.header,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.header { justify-content: space-between; }
+.header h3 { font-size: 14px; margin: 0; }
+.header p,
+.importBar p,
+.actions span,
+.fields span {
+  color: #586b71;
+  line-height: 1.65;
+  font-size: 11px;
+  margin: 4px 0 0;
+}
+.actions span { margin-left: auto; }
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+.fields label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fields select {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 8px;
+  border: 1px solid #cad6d4;
+  border-radius: 0;
+  background: white;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+.fields select:focus-visible { outline: 2px solid var(--teal, #0e8c7c); }
+.fields small { color: #13665c; overflow-wrap: anywhere; font-size: 11px; }
+.routing button:disabled { opacity: .55; cursor: default; }
+.importBar { background: #f4f8f7; border-left: 3px solid var(--teal, #0e8c7c); }
+.importBar input[hidden] { display: none; }
+.importBar .warning, .fields .warning { color: #995510; }

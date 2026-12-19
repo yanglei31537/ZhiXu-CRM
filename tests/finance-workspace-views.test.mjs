@@ -37,6 +37,7 @@ function harness(kind = "CashAccountsView", props = initial, fetcher = defaultFe
   const modules = load(source, { react, "react/jsx-runtime": jsx, "lucide-react": new Proxy({}, { get: () => () => null }), "../../lib/business-date": dates, "../../lib/settlement-account-ledger-model": money,
     "../../lib/business-source-navigation": { settlementSourceTarget: (row, permissions) => permissions.includes("inventory.read") ? { module: "purchase-receipts", id: row.sourceId } : null },
     "./ConfigurableDataTable": { default: props => jsx.jsx("table-widget", props) }, "./AccountLedgerDialog": { AccountLedgerPanel: props => jsx.jsx("ledger-panel", props) },
+    "./BusinessFields": { BusinessValues: props => jsx.jsx("business-values",props) },
     "./SettlementPaymentsExportButton": { default: props => jsx.jsx("export-widget", props) },
     "./ModalLayer": { default: props => jsx.jsx("modal", props), notifyWorkspaceNavigation() { navigation++; } }, "./FinanceWorkspaceViews.module.css": { default: new Proxy({}, { get: (_, key) => key }) },
   }, { window: { setTimeout(fn) { timers.set(++timerId, fn); return timerId; }, clearTimeout(id) { timers.delete(id); } }, fetch: (url, init) => { const call = { url, init, params: new URL(url, "http://local").searchParams }; calls.push(call); return fetcher(call); } });

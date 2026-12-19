@@ -44,7 +44,7 @@ function harness({ props = initial, fetcher = defaultResponse } = {}) {
   };
   const entry = load(source, { react, "react/jsx-runtime": jsx, "../../lib/business-date": dates, "../../lib/production-ui": money,
     "lucide-react": new Proxy({}, { get: () => () => null }),
-    "./ConfigurableDataTable": { default: p => jsx.jsx("configurable-table", p) },
+    "./BusinessFields": { BusinessFields: () => null, BusinessValues: () => null, businessFieldPayload: form => form?.businessFields ? {businessFields:form.businessFields} : {} }, "./ConfigurableDataTable": { default: p => jsx.jsx("configurable-table", p) },
     "./GuardedModalLayer": { default: p => jsx.jsx("guarded-layer", p) },
     "./PurchaseReceiptOutputActions": { default: p => jsx.jsx("output-actions", p) },
     "./ModalLayer": { notifyWorkspaceNavigation() { navigation++; } },

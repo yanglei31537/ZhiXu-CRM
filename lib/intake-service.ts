@@ -1,3 +1,5 @@
+import { storeBusinessFields } from "./business-fields";
+import { plainObject, protectDefinedCustomValues } from "./enterprise-api-security";
 import { readBoundedFormRequest, validatePaperFile } from "./bounded-form-request";
 import { createId, ensureDatabase, jsonError } from "../db/runtime";
 import { extractOrder, type OrderExtraction, type OrderExtractionRow } from "./order-extractor";
@@ -33,6 +35,15 @@ export async function processIntake(request: Request, onStored?: (db: IntakeData
     const db = await ensureDatabase();
     const company = await db.prepare("SELECT id FROM companies WHERE id=? AND status='active'").bind(companyId).first();
     if (!company) return Response.json({ error: "公司不存在或已停用" }, { status: 404 });
+    // Internal notes stay out of the extractor input and the raw extraction.
+    const raw = form.get("businessFields");
+    let fields:Record<string,unknown>|undefined;
+    if (raw!==null) {
+      if (typeof raw!=="string" || raw.length>65536) return Response.json({error:"采集字段过大"},{status:400});
+      try { fields=plainObject(JSON.parse(raw)); }
+      catch {return Response.json({error:"采集字段格式无效"},{status:400});}
+      await protectDefinedCustomValues(db,companyId,"intake_review",fields);
+    }
     const documentId = createId("DOC");
     const reviewId = createId("RV");
     const safeName = file.name.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(-120);
@@ -97,6 +108,7 @@ export async function processIntake(request: Request, onStored?: (db: IntakeData
     await requireCompanyPermission(request, companyId, "intake.create");
     await db.transaction(async tx => {
       await tx.batch(writes);
+      if (fields) await storeBusinessFields(tx,companyId,"intake_review",reviewId,fields);
       if (onStored) await onStored(tx, { documentId, reviewId, provider, riskCount, extraction });
     });
     objectKey = "";

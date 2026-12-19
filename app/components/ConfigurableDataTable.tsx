@@ -8,6 +8,10 @@ import {
   type ColumnLayoutDefinition, type TableColumnLayout, type TablePreferenceScope,
 } from "../../lib/table-column-layout";
 import ModalLayer from "./ModalLayer";
+import { useCustomFieldDefinitions } from "./CustomFieldValuesEditor";
+import { isExtended } from "../../lib/business-field-types";
+import { useBusinessValues } from "./BusinessFields";
+import { FieldSetupButton } from "./InlineFieldSettings";
 import styles from "./ConfigurableDataTable.module.css";
 
 export type TableColumn<T> = ColumnLayoutDefinition & {
@@ -18,6 +22,9 @@ export type TableColumn<T> = ColumnLayoutDefinition & {
 };
 export type ConfigurableDataTableProps<T> = {
   tableId: string;
+  fieldSetup?: ReactNode;
+  customEntityType?: string;
+  customDetailEntityType?: string;
   columns: readonly TableColumn<T>[];
   rows: readonly T[];
   rowKey: keyof T | ((row: T, index: number) => string | number);
@@ -41,10 +48,39 @@ const serverSnapshot = () => null;
 export default function ConfigurableDataTable<T>(props: ConfigurableDataTableProps<T>) {
   const scope = useContext(ScopeContext), storageKey = tablePreferenceKey(scope, props.tableId);
   const identity = storageKey ?? ["session", scope?.companyId ?? "", scope?.userId ?? "", props.tableId].join(":");
+  const entity = props.customEntityType || (props.tableId==="quotations.list" ? "quotation" : "");
+  const detail = props.customDetailEntityType || (props.tableId==="quotations.list" ? "quotation_item" : "");
+  if (entity && scope) return <FieldTable key={identity} {...props} companyId={scope.companyId} storageKey={storageKey} customEntityType={entity} customDetailEntityType={detail}/>;
   return <TableContent key={identity} {...props} storageKey={storageKey} />;
 }
 
-function TableContent<T>({ tableId, columns: suppliedColumns, rows, rowKey, empty = "暂无数据", loading = false, tableLabel = "业务表格", className = "", rowClassName, storageKey }: ConfigurableDataTableProps<T> & { storageKey: string | null }) {
+export function displayFieldValue(value:unknown) {
+  if (value == null || value === "") return "—";
+  if (typeof value==="boolean") return value?"是":"否";
+  if (Array.isArray(value)) return value.map(String).join("、") || "—";
+  return String(value);
+}
+
+function FieldTable<T>({companyId,...props}:ConfigurableDataTableProps<T> & { companyId:number;storageKey:string|null;customEntityType:string }) {
+  const definitions = useCustomFieldDefinitions(companyId,props.customEntityType);
+  const separate = isExtended(props.customEntityType) || props.customEntityType==="order";
+  const rowId = (row:T) => Number((row as {id:number}).id);
+  const data = useBusinessValues(companyId,props.customEntityType,separate && definitions.fields.length ? props.rows.map(rowId).filter(id=>Number.isInteger(id)&&id>0) : []);
+  const columns = [...props.columns];
+  for (const field of definitions.fields) {
+    const key = "custom:"+field.fieldKey;
+    if (columns.some(c=>c.key===key)) continue;
+    columns.push({key,label:field.label,defaultWidth:150,
+      render:row=> separate && data.loading ? "…" : displayFieldValue(
+        (separate ? data.values[rowId(row)] : (row as {customValues?:Record<string,unknown>}).customValues)?.[field.fieldKey])});
+  }
+  return <>
+    {(data.error || definitions.error) && <div role="alert" className={styles.warning}>自定义列加载失败　<button type="button" onClick={data.error ? data.retry : definitions.retry}>重试</button></div>}
+    <TableContent {...props} columns={columns}/>
+  </>;
+}
+
+function TableContent<T>({ tableId, fieldSetup, customEntityType, customDetailEntityType, columns: suppliedColumns, rows, rowKey, empty = "暂无数据", loading = false, tableLabel = "业务表格", className = "", rowClassName, storageKey }: ConfigurableDataTableProps<T> & { storageKey: string | null }) {
   const columns = usableColumnDefinitions(suppliedColumns);
   const subscribe = useCallback((notify: () => void) => preferenceStore()?.subscribe(storageKey, notify) ?? (() => {}), [storageKey]);
   const getSnapshot = useCallback(() => preferenceStore()?.snapshot(storageKey) ?? null, [storageKey]);
@@ -93,11 +129,11 @@ function TableContent<T>({ tableId, columns: suppliedColumns, rows, rowKey, empt
         </tr>) : <tr><td colSpan={derived.columns.length + 1} className={styles.empty}><div className={styles.emptyContent} style={{ width: Math.min(derived.tableWidth, viewportWidth || derived.tableWidth) }} role="status">{loading ? "正在加载…" : empty}</div></td></tr>}</tbody>
       </table>
     </div>
-    {open && <ColumnSettings columns={columns} initial={layout} viewportWidth={viewportWidth} tableLabel={tableLabel} onSave={save} onClose={() => setOpen(false)} />}
+    {open && <ColumnSettings fieldSetup={fieldSetup} entity={customEntityType} detail={customDetailEntityType} columns={columns} initial={layout} viewportWidth={viewportWidth} tableLabel={tableLabel} onSave={save} onClose={() => setOpen(false)} />}
   </div>;
 }
 
-function ColumnSettings<T>({ columns, initial, viewportWidth, tableLabel, onSave, onClose }: { columns: readonly TableColumn<T>[]; initial: TableColumnLayout; viewportWidth: number; tableLabel: string; onSave: (layout: TableColumnLayout) => void; onClose: () => void }) {
+function ColumnSettings<T>({ fieldSetup,entity,detail,columns, initial, viewportWidth, tableLabel, onSave, onClose }: { fieldSetup?:ReactNode;entity?:string;detail?:string;columns: readonly TableColumn<T>[]; initial: TableColumnLayout; viewportWidth: number; tableLabel: string; onSave: (layout: TableColumnLayout) => void; onClose: () => void }) {
   const [draft, setDraft] = useState(() => normalizeTableColumnLayout(initial, columns));
   const [widths, setWidths] = useState<Record<string, string>>(() => Object.fromEntries(columns.map(c => [c.key, String(initial.widths[c.key])])));
   const [error, setError] = useState(""), [changedElsewhere, setChangedElsewhere] = useState(false);
@@ -146,7 +182,7 @@ function ColumnSettings<T>({ columns, initial, viewportWidth, tableLabel, onSave
     <section className={"modal-card " + styles.modal}>
       <header className={styles.modalHeader}><h2>{tableLabel} · 列设置</h2><button type="button" className="icon-only" aria-label="关闭列设置" onClick={onClose}><X size={20} /></button></header>
       <form className={styles.form} data-workspace-filter onSubmit={submit} noValidate>
-        <div className={styles.tools}><span>调整顺序、显示、宽度和冻结；不修改业务数据。</span><button type="button" className="secondary-btn" onClick={reset}><RotateCcw size={14} />恢复默认</button></div>
+        <div className={styles.tools}><span>调整顺序、显示、宽度和冻结。新增字段将对公司生效。</span><button type="button" className="secondary-btn" onClick={reset}><RotateCcw size={14} />恢复默认</button></div>
         {changedElsewhere && <p className={styles.warning} role="status">此表格的显示设置已在其他窗口更新。当前草稿保留；确定将应用本次设置。</p>}
         {requestedFrozenWidth > budget && <p className={styles.warning}>当前窗口最多冻结 {budget}px，超出的列暂不冻结；放大窗口后自动恢复。</p>}
         {error && <p className={styles.error} role="alert">{error}</p>}
@@ -162,6 +198,11 @@ function ColumnSettings<T>({ columns, initial, viewportWidth, tableLabel, onSave
               <label className={styles.toggle}><input type="checkbox" aria-label={"冻结" + column.label} checked={current.frozen.includes(column.key)} disabled={hidden || column.allowFreeze === false} onChange={() => toggleFrozen(column.key)} /><span>冻结</span></label>
             </div>;
           })}
+          {fieldSetup && <div className={styles.addFields}>{fieldSetup}</div>}
+          {entity && <div className={styles.addFields}>
+            <FieldSetupButton entityType={entity}/>
+            {detail && <FieldSetupButton entityType={detail} label="明细自定义字段"/>}
+          </div>}
         </div>
         <footer className={styles.footer}><button type="button" className="secondary-btn" onClick={onClose}>取消</button><button type="submit" className="primary-btn">确定</button></footer>
       </form>

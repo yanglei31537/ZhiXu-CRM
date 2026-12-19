@@ -1,7 +1,8 @@
+import { parseFieldRule } from "../../../../lib/sales-field-rules";
 import { ensureDatabase, jsonError } from "../../../../db/runtime";
 import { AuthError, requireCompanyPermission, requireMutationOrigin } from "../../../../lib/auth";
 import {
-  assertOnlyKeys, plainObject, positiveInteger, requiredText, safeAuditJson,
+  assertReportableField, assertOnlyKeys, plainObject, positiveInteger, requiredText, safeAuditJson,
 } from "../../../../lib/enterprise-api-security";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -12,10 +13,10 @@ export async function PUT(request: Request, context: RouteContext) {
     requireMutationOrigin(request);
     const id = positiveInteger((await context.params).id, "\u81ea\u5b9a\u4e49\u5b57\u6bb5");
     const payload = plainObject(await request.json());
-    assertOnlyKeys(payload, ["companyId", "revision", "label", "sortOrder"]);
+    assertOnlyKeys(payload, ["companyId", "revision", "label", "sortOrder", "calculation"]);
     const companyId = positiveInteger(payload.companyId, "\u516c\u53f8");
     const expectedRevision = positiveInteger(payload.revision, "\u81ea\u5b9a\u4e49\u5b57\u6bb5\u7248\u672c");
-    if (!Object.hasOwn(payload, "label") && !Object.hasOwn(payload, "sortOrder")) {
+    if (!Object.hasOwn(payload, "label") && !Object.hasOwn(payload, "sortOrder") && !Object.hasOwn(payload, "calculation")) {
       throw new AuthError("\u8bf7\u63d0\u4ea4\u65b0\u6807\u9898\u6216\u6392\u5e8f", 400, "custom_field_update_empty");
     }
     const auth = await requireCompanyPermission(request, companyId, "custom_fields.manage");
@@ -27,21 +28,31 @@ export async function PUT(request: Request, context: RouteContext) {
       if (Number(existing.revision) !== expectedRevision) return { kind: "conflict" as const };
       const label = Object.hasOwn(payload, "label") ? requiredText(payload.label, "\u663e\u793a\u540d\u79f0", 100) : String(existing.label);
       const sortOrder = Object.hasOwn(payload, "sortOrder") ? integerInRange(payload.sortOrder, 0, 1_000_000, "\u6392\u5e8f") : Number(existing.sort_order);
+      const validation = storedObject(existing.validation_json);
+      const beforeRule = validation.calculation ?? {kind:"record"};
+      if (Object.hasOwn(payload,"calculation")) {
+        const rule = parseFieldRule(String(existing.entity_type),String(existing.data_type),storedArray(existing.options_json),payload.calculation);
+        if (rule.kind === "record") delete validation.calculation;
+        else validation.calculation = rule;
+      }
+      if (validation.calculation) assertReportableField(String(existing.field_key),label);
+      const afterRule = validation.calculation ?? {kind:"record"};
       const changedFields = [
+        ...(JSON.stringify(beforeRule) !== JSON.stringify(afterRule) ? ["calculation"] : []),
         ...(label !== String(existing.label) ? ["label"] : []),
         ...(sortOrder !== Number(existing.sort_order) ? ["sortOrder"] : []),
       ];
       if (!changedFields.length) return { kind: "unchanged" as const };
       const updated = await transaction.prepare(`UPDATE custom_field_definitions
-        SET label=?,sort_order=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+        SET label=?,sort_order=?,validation_json=?::jsonb,revision=revision+1,updated_at=CURRENT_TIMESTAMP
         WHERE id=? AND company_id=? AND revision=? AND status='active'
         RETURNING id,company_id,entity_type,field_key,label,data_type,required,searchable,ai_aliases_json,
           options_json,validation_json,status,sort_order,revision,created_at,updated_at`)
-        .bind(label, sortOrder, id, companyId, expectedRevision).first<Record<string, unknown>>();
+        .bind(label, sortOrder, JSON.stringify(validation), id, companyId, expectedRevision).first<Record<string, unknown>>();
       if (!updated) return { kind: "conflict" as const };
       await writeAudit(transaction, companyId, auth.user.id, auth.user.displayName, "update", id, {
-        changedFields, before: { label: String(existing.label), sortOrder: Number(existing.sort_order) },
-        after: { label, sortOrder }, previousRevision: expectedRevision, nextRevision: Number(updated.revision),
+        changedFields, before: { calculation:beforeRule, label: String(existing.label), sortOrder: Number(existing.sort_order) },
+        after: { calculation:afterRule, label, sortOrder }, previousRevision: expectedRevision, nextRevision: Number(updated.revision),
       });
       return { kind: "updated" as const, field: presentDefinition(updated) };
     });
@@ -50,7 +61,7 @@ export async function PUT(request: Request, context: RouteContext) {
     if (outcome.kind === "conflict") return revisionConflict();
     if (outcome.kind === "unchanged") return Response.json({ error: "\u81ea\u5b9a\u4e49\u5b57\u6bb5\u6ca1\u6709\u53d1\u751f\u53d8\u5316" }, { status: 400 });
     return Response.json({ ok: true, field: outcome.field });
-  } catch (error) { return jsonError(error); }
+  } catch (error) { if (error instanceof RangeError) return Response.json({error:error.message},{status:400}); return jsonError(error); }
 }
 
 export async function DELETE(request: Request, context: RouteContext) {

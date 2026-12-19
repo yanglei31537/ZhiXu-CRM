@@ -4,6 +4,7 @@ import { normalizeInvoiceItems, validateInvoiceItemTotals } from "../../../lib/i
 import { decryptStoredBankAccount, encryptSecret } from "../../../lib/secrets";
 import { cents, getInvoiceBalance } from "../../../lib/invoice-return-service";
 import { assertLiveOrder } from "../../../lib/order-history-policy";
+import { storeBusinessFields } from "../../../lib/business-fields";
 
 const invoiceTypes = new Set(["vat_special", "vat_ordinary", "electronic_ordinary"]);
 const invoiceStatuses = new Set(["requested", "issued", "rejected", "cancelled", "red_flushed"]);
@@ -104,13 +105,17 @@ export async function POST(request: Request) {
     const requestNumber = createId("INV");
     const buyerAddressPhone = `${invoiceAddress}；${invoicePhone}`;
     const encryptedBuyerBankAccount = await encryptSecret(buyerBankAccount);
-      await transaction.batch([
+      const [inserted] = await transaction.batch([
         transaction.prepare(`INSERT INTO invoice_requests (company_id,order_id,request_number,invoice_type,buyer_name,buyer_tax_number,buyer_address_phone,buyer_bank_name,buyer_bank_account,amount_including_tax,tax_amount,items_json,notes,status,requested_by)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'requested',?)`).bind(companyId, orderId, requestNumber, invoiceType, buyerName, buyerTaxNumber, buyerAddressPhone, buyerBankName, encryptedBuyerBankAccount, balance.amountIncludingTax, balance.taxAmount, JSON.stringify(invoiceItems), notes, requestedBy),
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'requested',?) RETURNING id`).bind(companyId, orderId, requestNumber, invoiceType, buyerName, buyerTaxNumber, buyerAddressPhone, buyerBankName, encryptedBuyerBankAccount, balance.amountIncludingTax, balance.taxAmount, JSON.stringify(invoiceItems), notes, requestedBy),
         transaction.prepare("UPDATE orders SET invoice_status='requested' WHERE id=? AND company_id=? AND invoice_status='pending' AND status IN ('stored','completed')").bind(orderId, companyId),
         transaction.prepare("INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)").bind(companyId, auth.user.id, requestedBy, "create", "invoice_request", requestNumber, JSON.stringify({ orderId, orderNumber: order.order_number, invoiceType, balance })),
         transaction.prepare("INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)").bind(companyId, auth.user.id, requestedBy, "invoice_requested", "order", String(orderId), JSON.stringify({ requestNumber, invoiceType })),
       ]);
+      const newInvoiceId = Number(inserted.results[0]?.id);
+      if (!Number.isSafeInteger(newInvoiceId) || newInvoiceId < 1) throw requestError("未取得开票申请编号，请重新提交", 409);
+      // Keep internal values separate from invoice items, audit records and provider snapshots.
+      await storeBusinessFields(transaction, companyId, "invoice_request", newInvoiceId, payload.businessFields);
       return { requestNumber };
     });
 

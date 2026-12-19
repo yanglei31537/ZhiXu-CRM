@@ -49,7 +49,8 @@ export async function startLocalRuntime({ resourcesRoot, dataRoot, onProgress = 
     if (await exists(path.join(data, 'PG_VERSION'))) throw new Error('local_config_missing_for_existing_data');
     config = { schema: 1, installationId: randomUUID(), databasePassword: randomBytes(32).toString('hex'),
       encryptionKey: randomBytes(32).toString('hex'), authKey: randomBytes(32).toString('hex'),
-      bootstrapPassword: `Start@7Z${randomBytes(12).toString('hex')}`, initialized: false };
+      // Preserve all 96 random bits and prevent four identical consecutive characters.
+      bootstrapPassword: `Start@7Z${randomBytes(12).toString('hex').match(/.{1,3}/g).join('-')}`, initialized: false };
     await atomicJson(configFile, config);
   }
   const firstStart = !config.initialized;

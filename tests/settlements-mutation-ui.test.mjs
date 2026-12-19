@@ -78,6 +78,7 @@ function harness(action = "pay", props = {}, override, storage = memoryStorage()
     "./usePendingOperationRecovery": recoveryModule, "./PendingOperationRecoveryNotice": { default: PendingOperationRecoveryNotice },
     "./OperationsExportButton": { default: Symbol("export") }, "./ConfigurableDataTable": { default: Symbol("table") }, "./AccountLedgerDialog": { default: Symbol("accountLedger") },
     "./FinanceWorkspaceViews": { CashAccountsView: Symbol("accountsView"), SettlementPaymentsView: Symbol("paymentsView") },
+    "./BusinessFields": { BusinessFields: Symbol("fields"), BusinessValues: Symbol("values"), businessFieldPayload: form => form.businessFields ? {businessFields:form.businessFields} : {} },
     "./SettlementBillEntries": { default: SettlementBillEntries },
     "../../lib/business-source-navigation": { settlementSourceTarget: () => null, settlementReturnTarget: () => null },
     "./ModalLayer": { default: Symbol("portal"), notifyWorkspaceNavigation() {}, notifyWorkspaceFormSaved(form) { form.saved = (form.saved ?? 0) + 1; } },
@@ -113,6 +114,20 @@ async function prepare(h, action) {
   if (["refund", "reverse_payment", "reverse_refund", "cancel_bill"].includes(action)) change(find(tree, "textarea", p => p.maxLength === 500), "核对凭证更正原因");
   return h.draw();
 }
+
+for (const direction of ["receivable", "payable"]) test("module record " + direction + " renders the real source and warns before voiding", async () => {
+  const h = harness("cancel_bill", { view: direction });
+  Object.assign(h.bill, { direction, sourceType: "module_record", sourceId: 81, sourceNumber: "CM-20-81" });
+  const tree = await prepare(h, "cancel_bill");
+  assert.match(words(tree), /自定义功能记录 · CM-20-81/);
+  assert.match(words(tree), /同步作废/);
+  assert.equal(posts(h).length, 0);
+  await form(tree).props.onSubmit(event());
+  assert.equal(posts(h).length, 1);
+  assert.equal(posts(h)[0].body.action, "cancel_bill");
+  assert.equal(posts(h)[0].body.billId, h.bill.id);
+  assert.equal(posts(h)[0].body.revision, h.bill.revision);
+});
 
 for (const action of actions) test(`${action}: lost response then 403 keeps exact payload and key until replayed receipt`, async () => {
   let attempts = 0, changed = 0; const h = harness(action, { onChanged: async () => { changed++; } }, (_url, init, calls, bill) => {
@@ -432,4 +447,13 @@ test("old child reversal handlers cannot select an unrelated or already reversed
   const h = harness("reverse_payment", {}); t.after(() => h.unmount()); let tree = await mount(h); await find(tree, h.tableType).props.columns[0].render(h.bill).props.onClick(); await tick(); tree = h.draw();
   const action = named(tree, "SettlementBillEntries").props.onReverse;
   action({ ...payment, billId: 99 }); assert.equal(named(h.draw(), "Modal").props.title, "账单详情 · AR-11"); action({ ...payment, reversed: true }); assert.equal(named(h.draw(), "Modal").props.title, "账单详情 · AR-11");
+});
+
+for (const action of actions) test(`custom fields are submitted only for new finance records: ${action}`, async () => {
+  const h = harness(action), tree = await prepare(h, action), submission = event();
+  submission.currentTarget.businessFields = { sample: "测试字段" };
+  await form(tree).props.onSubmit(submission);
+  const shouldSubmit = ["create_account", "create_bill", "pay", "refund"].includes(action);
+  assert.equal(posts(h).length, 1);
+  assert.deepEqual(posts(h)[0].body.businessFields, shouldSubmit ? submission.currentTarget.businessFields : undefined);
 });

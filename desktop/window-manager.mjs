@@ -57,7 +57,20 @@ export function safeWindowBounds(workArea, offset = 0) {
   };
 }
 
+// Start beside the active page on the pointer's screen. A separate BrowserWindow
+// keeps normal Windows snap, resize, minimize and taskbar behaviour.
+export function assistantWindowBounds(workArea) {
+  const width = Math.max(1, Math.min(580, Math.floor(workArea.width)));
+  const height = Math.max(1, Math.min(850, Math.floor(workArea.height)));
+  return {
+    x: Math.round(workArea.x + Math.max(0, workArea.width - width - 16)),
+    y: Math.round(workArea.y + Math.max(0, (workArea.height - height) / 2)),
+    width, height, minWidth: Math.min(390, width), minHeight: Math.min(480, height),
+  };
+}
+
 const titles = Object.freeze({
+  assistant: 'AI 助手',
   dashboard: '工作台', orders: '订单管理', customers: '客户档案', organization: '组织架构',
   'hr-departments': '部门档案', 'hr-employees': '员工档案', 'hr-permissions': '权限待确认',
   purchasing: '采购管理', 'purchase-receipts': '采购收货', 'sales-fulfillment': '销售发货',
@@ -68,7 +81,7 @@ const titles = Object.freeze({
   production: '生产管理', returns: '退货管理', quotations: '销售报价', crm: '客户关系',
   products: '商品档案', suppliers: '供应商', reports: '经营报表', tax: '开票管理',
   system: '系统设置', account: '账号设置', audit: '操作日志', migrations: '数据迁移',
-  intake: '智能采集', review: '待审核订单', 'custom-fields': '自定义字段', maintenance: '系统运维',
+  intake: '智能采集', review: '待审核订单', 'custom-modules': '自定义功能', maintenance: '系统运维',
 });
 
 function validScope(value) {
@@ -126,14 +139,15 @@ export function createDesktopWindowManager({ BrowserWindow, screen, dialog, serv
     }
   }
   function create(url, scope = null, target = null, key = null) {
-    const bounds = safeWindowBounds(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, business.size % 6 * 18);
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const bounds = target?.module === 'assistant' ? assistantWindowBounds(area) : safeWindowBounds(area, business.size % 6 * 18);
     const win = new BrowserWindow({
       ...bounds, title: target ? `智序 · ${titles[target.module] || '业务窗口'}` : '智序',
-      show: false, backgroundColor: '#f3f6fb', autoHideMenuBar: true,
+      show: false, backgroundColor: '#f7f7f5', autoHideMenuBar: true,
       // Keep Windows' real caption controls, resizing, Snap Layouts and close
       // lifecycle. Only the caption's appearance is supplied by our UI.
       titleBarStyle: 'hidden',
-      titleBarOverlay: { color: '#12243d', symbolColor: '#f4f8ff', height: 44 },
+      titleBarOverlay: { color: '#ffffff', symbolColor: '#424440', height: 44 },
       ...(iconPath ? { icon: iconPath } : {}),
       webPreferences: { preload: preloadPath, sandbox: true, contextIsolation: true, nodeIntegration: false,
         ...(partition ? { partition } : {}),
@@ -177,11 +191,34 @@ export function createDesktopWindowManager({ BrowserWindow, screen, dialog, serv
     win.once('closed', () => { windows.delete(win.id); if (key && business.get(key) === entry) business.delete(key); if (rootWindow === win) rootWindow = null; });
     return entry;
   }
-  function createRoot() {
+  function createRoot(homeScope = null) {
     if (rootWindow && !rootWindow.isDestroyed()) { focus(rootWindow); return rootWindow; }
-    const entry = create(`${serverUrl}/`); rootWindow = entry.window; rootWindow.maximize();
+    // This is a normal, switchable workspace. The one-shot fragment only hints
+    // which company to select after /auth/me has verified active membership.
+    const hint = homeScope ? `#/home/${homeScope.userId}/${homeScope.companyId}` : '';
+    const entry = create(`${serverUrl}/${hint}`); rootWindow = entry.window; rootWindow.maximize();
     void showStartup(entry, { phase: 'loading', message: connectionMode === 'development' ? '正在连接本地服务…' : '正在连接公司服务器…' });
     return rootWindow;
+  }
+  async function openHome(scope) {
+    const existing = rootWindow && !rootWindow.isDestroyed();
+    const win = createRoot(scope);
+    const entry = windows.get(win.id);
+    if (!existing) {
+      // Publish the promise before yielding so double clicks share a single load.
+      entry.openingHome = load(entry).then(opened => {
+        if (opened) {
+          entry.url = `${serverUrl}/`;
+          focus(win);
+        }
+        return opened ? { opened: true } : { opened: false, reason: '工作台未连接成功，请在主窗口重试。' };
+      }).finally(() => { entry.openingHome = null; });
+    }
+    if (entry.openingHome) return entry.openingHome;
+    // Never reload a live root. The renderer checks both IDs and its normal
+    // unsaved-work guard before changing the selected page.
+    if (entry.ready) send(entry, DESKTOP_CHANNELS.target, { ...scope, target: { module: 'dashboard' } });
+    return { opened: true };
   }
   async function openBusinessWindow(event, request) {
     if (!trusted(event) || !validScope(request) || Object.keys(request).some(key => !['companyId', 'userId', 'target'].includes(key))) return { opened: false, reason: '窗口请求不受信任。' };
@@ -190,12 +227,17 @@ export function createDesktopWindowManager({ BrowserWindow, screen, dialog, serv
     const scope = { companyId: request.companyId, userId: request.userId };
     const senderEntry = entryFor(event.sender);
     if (senderEntry.scope && (senderEntry.scope.companyId !== scope.companyId || senderEntry.scope.userId !== scope.userId)) return { opened: false, reason: '请回到工作台切换公司或账号。' };
-    const key = protocol.desktopWindowName(scope, target.module);
+    if (senderEntry.scope && target.module === 'dashboard') {
+      if (Object.keys(target).length !== 1) return { opened: false, reason: '工作台不接受业务单据参数。' };
+      return openHome(senderEntry.scope);
+    }
+    const key = protocol.desktopWindowName(scope, target.module, target.id);
     const existing = business.get(key);
     if (existing && !existing.window.isDestroyed()) {
       // Opening the module from the menu means focus only. It must not clear
       // a selected source or trigger an unsaved-form navigation prompt.
-      if (Object.keys(target).some(name => name !== 'module')) {
+      // A custom module's id identifies the window itself, never a row to select.
+      if (Object.keys(target).some(name => name !== 'module' && !(target.module === 'custom-modules' && name === 'id'))) {
         existing.target = target;
         if (existing.ready) send(existing, DESKTOP_CHANNELS.target, { ...scope, target });
       }

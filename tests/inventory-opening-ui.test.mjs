@@ -18,6 +18,7 @@ vm.runInNewContext(compile(await readFile(new URL("../lib/production-ui.ts", imp
 class TestFormData extends FormData { constructor(form) { super(); for (const [name, value] of form?.entries ?? []) this.append(name, value); } }
 function load(react = React, fetch = async () => { throw new Error("unexpected fetch"); }) {
   const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": business, "../../lib/production-ui": production,
+    "./BusinessFields": { BusinessFields: () => null, BusinessValues: () => null, businessFieldPayload: form => form?.payload ?? {} },
     "./ConfigurableDataTable": { default: ({ empty }) => React.createElement("div", null, empty) },
     "./InventoryOpeningOutputActions": { default: props => React.createElement("div", { "data-opening-output-props": props }) },
     "./InventoryOpeningPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) },
@@ -135,7 +136,11 @@ test("manual form starts new rows blank, preserves exact values and saves only e
   const props = { ...formProps, onSaved: result => saved.push(result) };
   let tree = h.run(h.loaded.testing.CreateForm, props);
   await find(tree, "form").props.onSubmit(event()); assert.equal(calls.length, 0);
-  tree = fillManual(h, props); await find(tree, "form").props.onSubmit(event());
+  tree = fillManual(h, props);
+  const customEvent = event();
+  customEvent.currentTarget.payload = { businessFields: { inspected: false, quantityFlag: 0 } };
+  await find(tree, "form").props.onSubmit(customEvent);
+  assert.deepEqual(calls[0].businessFields, customEvent.currentTarget.payload.businessFields);
   assert.equal(calls.length, 1); assert.equal(calls[0].companyId, 5); assert.equal(calls[0].costBasis, "book_cost"); assert.equal(calls[0].action, "create");
   assert.deepEqual(calls[0].lines, [{ productId: 9, unit: "件", quantity: "3", unitCost: "1.234567", sourceAmount: "3.70", batchNumber: "", zeroCostReason: "" }]); assert.equal(saved.length, 1);
   assert.ok(calls[0].requestId.length >= 8); assert.equal("correctsOpeningId" in calls[0], false);
@@ -179,7 +184,11 @@ test("migration form rechecks project revision and posts whole warehouse, never 
   const props = { ...formProps, initialOptions: options };
   h.run(h.loaded.testing.MigrationForm, props); await h.flush(); let tree = h.run(h.loaded.testing.MigrationForm, props);
   const selects = nodes(tree).filter(n => n.type === "select"); change(selects[0], "MIG1"); change(selects[1], "3"); change(find(tree, "textarea"), "核对整仓账面成本"); change(find(tree, "input", p => p.type === "checkbox"), true);
-  tree = h.run(h.loaded.testing.MigrationForm, props); await find(tree, "form").props.onSubmit(event());
+  tree = h.run(h.loaded.testing.MigrationForm, props);
+  const customEvent = event();
+  customEvent.currentTarget.payload = { businessFields: { zone: "A" } };
+  await find(tree, "form").props.onSubmit(customEvent);
+  assert.deepEqual(calls[0].businessFields, { zone: "A" });
   assert.equal(calls[0].action, "create_from_migration"); assert.equal(calls[0].projectRevision, 11); assert.equal(calls[0].projectId, "MIG1"); assert.equal(calls[0].costBasis, "book_cost");
   assert.equal("recordIds" in calls[0], false); assert.equal("lines" in calls[0], false);
 });

@@ -13,6 +13,7 @@ const source = await read("app/components/InventoryDocumentsPage.tsx");
 const navigation = await import("../lib/inventory-source-navigation.ts");
 const types = await import("../lib/inventory-document-types.ts"), dates = await import("../lib/business-date.ts"), quantities = await import("../lib/production-ui.ts");
 const dependencies = { react: React, "react/jsx-runtime": jsx, "lucide-react": icons, "../../lib/business-date": dates, "../../lib/production-ui": quantities, "../../lib/inventory-document-types": types, "../../lib/inventory-source-navigation": navigation,
+  "./CustomFieldValuesEditor": { useCustomFieldDefinitions(_id, entity) { return { fields: entity === "inventory_document" ? [{fieldKey:"received",label:"已签收"}] : [{fieldKey:"racks",label:"货架编号"}] }; } },
   "./ConfigurableDataTable": { default: ({ empty }) => React.createElement("div", null, empty) },
   "./ModalLayer": { notifyWorkspaceNavigation() {}, default: ({ children, ...props }) => React.createElement("div", props, children) }, "./useDialogDismissGuard": { useDialogDismissGuard: ({ onClose }) => ({ requestClose: onClose, captureProps: {} }) },
   "./InventoryDocumentsPage.module.css": { default: new Proxy({}, { get: (_, key) => String(key) }) } };
@@ -63,6 +64,9 @@ test("detail shows historical cost, actual signed movements and original/reversa
     relatedDocuments: [{ id: 3, documentNumber: "TRR-1", documentType: "reversal", businessDate: "2026-01-02", status: "posted", relation: "reversal" }] };
   const html = render(exports.DetailBody, { document: doc, onNavigate() {} });
   for (const text of ["OLD-CODE", "历史商品名称", "原业务快照", "0.123456000001", "-1.000000", "TRR-1", "后续冲销单", "净成本变化为 0"]) assert.ok(html.includes(text), text);
+  const custom = render(exports.DetailBody, { companyId: 1, document: { ...doc, customValues: {received:false}, lines: [{...doc.lines[0], customValues:{racks:["A","B"]}}] }, onNavigate() {} });
+  assert.match(custom, /已签收<\/span><strong>否/);
+  assert.match(custom, /货架编号/); assert.match(custom, /A、B/);
   const legacy = render(exports.DetailBody, { document: { ...doc, lines: [{ ...doc.lines[0], identitySource: "current_catalog" }] }, onNavigate() {} });
   assert.match(legacy, /现商品档案/); assert.match(legacy, /没有保存名称快照/);
   const opening = render(exports.DetailBody, { document: { ...doc, referenceEntityType: "inventory_opening", referenceEntityId: "7", sourceLinks: [{ module: "inventory-opening", id: 7, number: "OPEN-7", label: "库存期初" }] }, permissions: ["inventory.read"], onNavigate() {}, onOpenSource() {} });

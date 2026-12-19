@@ -1,4 +1,5 @@
 "use client";
+import { BusinessFields, BusinessValues, businessFieldPayload } from "./BusinessFields";
 import OperationsExportButton from "./OperationsExportButton";
 import ConfigurableDataTable from "./ConfigurableDataTable";
 
@@ -286,6 +287,8 @@ function ReturnsWorkspace({ companyId, permissions, onChanged, detailTarget, onO
     setErrors(next);
     if (Object.values(next).some(Boolean) || !source) { setModalError("尚未过账，请修正标红内容。"); return; }
     const payload: ReturnPostBody = { companyId, action: "post", sourceType: source.sourceType, sourceId: source.id, businessDate, reason: reason.trim(), lines };
+    try { Object.assign(payload,businessFieldPayload(event.currentTarget)); }
+    catch (e) { setModalError(e instanceof Error?e.message:"请核对自定义字段");return; }
     await performReturn(payload, event.currentTarget);
   }
   async function performReturn(payload: ReturnPostBody | undefined, form: HTMLFormElement) {
@@ -327,7 +330,7 @@ function ReturnsWorkspace({ companyId, permissions, onChanged, detailTarget, onO
     <nav className="customer-workspace-tabs" aria-label="退货类别">{permissions.includes("orders.read") && <button className={kind === "sales_return" ? "active" : ""} onClick={() => changeKind("sales_return")}>销售退货</button>}{permissions.includes("suppliers.read") && <button className={kind === "purchase_return" ? "active" : ""} onClick={() => changeKind("purchase_return")}>采购退货</button>}<OperationsExportButton companyId={companyId} module="returns" permissions={permissions} filters={{ q: query, kind, customerId: customerFilter ?? undefined }} disabled={loading || !!loadError} /></nav>
     {customerFilter && <div className="button-row"><span className="muted" role="status">仅查看客户 #{customerFilter} 的销售退货</span><button type="button" className="icon-text-btn" onClick={() => { setCustomerFilter(null); setPage(1); }}>清除客户筛选</button></div>}
     <article className="panel"><form className={`table-toolbar ${styles.toolbar}`} onSubmit={event => { event.preventDefault(); setPage(1); setQuery(queryInput.trim()); }}><label data-workspace-filter className="search-box"><Search size={16} /><input aria-label="搜索退货单" value={queryInput} maxLength={120} placeholder="退货单号 / 来源单号 / 往来方" onChange={event => setQueryInput(event.target.value)} /></label><button className="icon-text-btn" type="submit">查询</button><span className="muted">共 {data.total} 笔</span></form>
-      {loadError ? <div className={styles.empty} role="alert"><AlertCircle size={28} /><strong>{loadError}</strong><button className="icon-text-btn" onClick={() => setRefresh(value => value + 1)}>重新加载</button></div> : <ConfigurableDataTable<ReturnDocument> tableId={kind === "sales_return" ? "returns.sales" : "returns.purchase"} tableLabel={kind === "sales_return" ? "销售退货" : "采购退货"} rows={data.returns} rowKey="id" loading={loading}
+      {loadError ? <div className={styles.empty} role="alert"><AlertCircle size={28} /><strong>{loadError}</strong><button className="icon-text-btn" onClick={() => setRefresh(value => value + 1)}>重新加载</button></div> : <ConfigurableDataTable<ReturnDocument> customEntityType={kind} tableId={kind === "sales_return" ? "returns.sales" : "returns.purchase"} tableLabel={kind === "sales_return" ? "销售退货" : "采购退货"} rows={data.returns} rowKey="id" loading={loading}
         empty={<><Undo2 size={28} /><strong>{query ? "没有符合条件的退货单" : "暂无退货记录"}</strong></>}
         columns={[
           { key: "returnNumber", label: "退货单号", defaultWidth: 210, requiredVisible: true, render: item => <button className={styles.link} onClick={() => void openDetail(item.id)}>{item.returnNumber}</button> },
@@ -356,11 +359,13 @@ function ReturnsWorkspace({ companyId, permissions, onChanged, detailTarget, onO
           <p className={styles.hint}>本次退货金额由系统按原单实际成交金额分摊，不使用当前商品售价。采购退货还须满足原仓原批可用库存充足，不能占用预留库存。</p>
           <div className={`form-grid ${returnsStyle.spaced}`}><label className="wide"><span>退货原因 *</span><textarea rows={3} maxLength={500} value={reason} aria-invalid={!!errors.reason} onChange={event => setReason(event.target.value)} placeholder="说明实际退货的原因，至少4个字符" /><FieldError message={errors.reason} /></label></div>
           <div className={returnsStyle.warning}>退货不自动恢复原订单可发货或可收货数量，补发、补采需另行开单。库存与退货信用一并登记；实际退款需另行登记，不代表已退款或结清。已开票退货请另行核对税票红冲。</div>
+          <BusinessFields entityType={kind} companyId={companyId}/>
           <label className={returnsStyle.confirm}><input type="checkbox" checked={confirmed} aria-invalid={!!errors.confirmed} onChange={event => setConfirmed(event.target.checked)} />已核对实际退货数量、原仓原批和业务日期，确认审批并执行{kind === "sales_return" ? "入库" : "出库"}。</label><FieldError message={errors.confirmed} />
         </>}
       </fieldset><div className={styles.footer}><button type="button" className="secondary-btn" disabled={locked} data-dialog-dismiss onClick={closeModal}>取消</button><button type="submit" className="primary-btn" disabled={busy || (!uncertain && (!canPost || sourceLoading || sourceSearching || !source || !pendingLines.length))}>{busy ? "过账中…" : uncertain ? "重试确认上次结果" : `确认审核并${kind === "sales_return" ? "退货入库" : "退货出库"}`}</button></div></form>}
       {mode === "detail" && detailLoading && <div className={styles.empty}>正在读取退货单…</div>}
       {mode === "detail" && detail && !detailLoading && <>
+        <BusinessValues entityType={detail.kind} companyId={companyId} recordId={detail.id}/>
         <div className={styles.summary}><div><span>退货类型</span><strong>{detail.kind === "sales_return" ? "销售退货入库" : "采购退货出库"}</strong></div><div><span>往来方</span><strong>{detail.partyName}</strong></div><div><span>来源单据</span><strong>{detail.sourceNumber}</strong></div><div><span>原仓库</span><strong>{detail.warehouseName}</strong></div><div><span>退货未税金额</span><strong>{money(detail.amountExcludingTax)}</strong></div><div><span>税额</span><strong>{money(detail.taxAmount)}</strong></div><div><span>退货含税金额</span><strong>{money(detail.amountIncludingTax)}</strong></div><div><span>财务处理</span><strong>{financialLabel(detail.financialStatus)}</strong></div></div>
         <div className={detail.financialStatus === "credited" ? returnsStyle.financeNote : returnsStyle.warning}><PackageCheck size={18} /><span>{detail.financialStatus === "credited" ? "库存已过账，退货信用已生成。信用额度不等于实际退款，抵减、退款与税票处理须分别核对。" : "退货库存已过账，财务处理尚未确认完成。不得据此认定已退款、已抵减应收应付或已结清。"}</span></div>
         {detail.financial && permissions.includes("finance.read") && <section className={returnsStyle.financialSummary} aria-label="真实退货信用摘要">

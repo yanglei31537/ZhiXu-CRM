@@ -1,6 +1,6 @@
-import { ensureDatabase, jsonError } from "../../../../../db/runtime";
+import { ensureDatabase } from "../../../../../db/runtime";
 import { decryptSecret } from "../../../../../lib/secrets";
-import { mapServiceConfig, normalizeModelsUrl, validateResolvedServiceUrlSecurity, validateServiceUrlSecurity } from "../../../../../lib/service-configs";
+import { serviceConfigError, mapServiceConfig, normalizeModelsUrl, validateResolvedServiceUrlSecurity, validateServiceUrlSecurity } from "../../../../../lib/service-configs";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../../lib/auth";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -18,9 +18,12 @@ export async function POST(request: Request, context: RouteContext) {
     const config = await db.prepare("SELECT * FROM service_configs WHERE id=?").bind(id).first<Record<string, unknown>>();
     if (!config) return Response.json({ error: "服务配置不存在" }, { status: 404 });
     const companyId = Number(config.company_id);
-    if (payload.companyId !== undefined && Number(payload.companyId) !== companyId) return Response.json({ error: "服务配置不存在" }, { status: 404 });
+    if (Number(payload.companyId) !== companyId) return Response.json({ error: "服务配置不存在" }, { status: 404 });
     const auth = await requireCompanyPermission(request, companyId, "services.write");
 
+    if (payload.revision !== undefined && payload.revision !== Number(config.revision)) {
+      return Response.json({ error: "配置已由其他管理员更改，请刷新后重新测试" }, { status: 409 });
+    }
     let result: ProbeResult;
     const address = validateServiceUrlSecurity(String(config.base_url));
     if (!address.ok) {
@@ -37,7 +40,7 @@ export async function POST(request: Request, context: RouteContext) {
     const testedAt = new Date().toISOString();
     const testStatus = result.success ? "success" : "failed";
     const saved = await db.transaction(async transaction => {
-      const updated = await transaction.prepare(`UPDATE service_configs SET last_tested_at=?,last_test_status=?,last_test_message=?,updated_at=CURRENT_TIMESTAMP
+      const updated = await transaction.prepare(`UPDATE service_configs SET last_tested_at=?,last_test_status=?,last_test_message=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
         WHERE id=? AND company_id=? AND revision=? RETURNING id`).bind(
         testedAt, testStatus, result.message, id, companyId, Number(config.revision ?? 1)
       ).first<{ id: number }>();
@@ -62,7 +65,7 @@ export async function POST(request: Request, context: RouteContext) {
       config: updated ? mapServiceConfig(updated) : undefined,
     });
   } catch (error) {
-    return jsonError(error, "AI 服务连接测试失败");
+    return serviceConfigError(error, "AI 服务连接测试失败");
   }
 }
 
@@ -86,7 +89,7 @@ async function probeOpenAiCompatible(baseUrl: string, apiKey: string, timeoutSec
     return { success: false, httpStatus: null, message: "服务地址无效，请检查配置", retryable: false };
   }
   const result = await requestEndpoint(endpoint, "GET", apiKey, timeoutSeconds);
-  if (result.success) return { ...result, message: `服务地址与鉴权可访问，模型列表接口返回 HTTP ${result.httpStatus}；尚未执行实际订单识别` };
+  if (result.success) return { ...result, message: `服务地址与鉴权可访问，模型列表接口返回 HTTP ${result.httpStatus}。尚未验证模型的对话或图像能力` };
   return result;
 }
 

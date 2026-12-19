@@ -58,4 +58,16 @@ test("migration workspace has responsive modern styling", async () => {
   assert.match(css, /@media \(max-width: 1050px\)[\s\S]+\.layout/);
 });
 
-test("custom field UI presents searchable metadata as future index planning", async () => {   const component = await source("app/components/EnterpriseModulePages.tsx");   assert.match(component, /搜索索引规划/);   assert.match(component, /预留搜索索引/);   assert.match(component, /当前用于字段定义，搜索索引功能尚未启用/);   assert.doesNotMatch(component, /<th>可搜索<\/th>|允许搜索/); });
+test("inline settings expose import aliases while hiding the inactive search-index option", async () => {
+  const form = await source("app/components/InlineFieldSettings.tsx");
+  assert.match(form, /AI 导入别名<input name="aiAliases"/);
+  assert.doesNotMatch(form, /name="searchable"|预留搜索索引|可搜索|允许搜索/);
+});
+
+test("the required-field checkbox and its accessible label stay together at a compact size", async () => {
+  const form = await source("app/components/InlineFieldSettings.tsx");
+  const style = await source("app/components/InlineFieldSettings.module.css");
+  assert.match(form, /<label className=\{styles\.required\}>\s*<input type="checkbox" name="required"\s*\/>\s*必填字段\s*<\/label>/);
+  assert.match(style, /\.required\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*flex-direction:\s*row;/);
+  assert.match(style, /\.required input\s*\{[^}]*width:\s*15px;[^}]*height:\s*15px;[^}]*min-height:\s*0;/);
+});

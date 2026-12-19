@@ -1,8 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Bot, CheckCircle2, ChevronRight, Clock3, LoaderCircle, MessageSquarePlus, Send, X } from "lucide-react";
-import ModalLayer from "./ModalLayer";
+import { Bot, CheckCircle2, ChevronRight, Clock3, LoaderCircle, MessageSquarePlus, Paperclip, Send } from "lucide-react";
+import { openDesktopBusinessWindow, validateDesktopWindowTarget } from "../../lib/desktop-window";
+import AssistantWindowFrame from "./AssistantWindowFrame";
+import frame from "./AssistantWindow.module.css";
+import AiMediaChat, { type AssistantModel } from "./AiMediaChat";
+import mediaStyles from "./AiMediaChat.module.css";
 import AiCustomerMail from "./AiCustomerMail";
 import AiCustomerImport from "./AiCustomerImport";
 import AiDiagnostics from "./AiDiagnostics";
@@ -10,8 +14,8 @@ import AiBusinessDraftEditor from "./AiBusinessDraft";
 import type { AiCapabilityId, AiCapabilityInfo, AiConversation, AiTask, AiCard, AiRowRef } from "../../lib/ai-assistant-types";
 import styles from "./AiAssistant.module.css";
 
-type Props = { companyId: number; companyName: string; currentUserId: number; permissions: readonly string[]; module: string; moduleLabel: string; isSystemAdmin?: boolean; onOpenReview?: () => void };
-type Listing = { conversations: AiConversation[]; capabilities: AiCapabilityInfo[]; model: { ready: boolean; message: string } };
+type Props = { companyId: number; companyName: string; currentUserId: number; permissions: readonly string[]; module: string; moduleLabel: string; isSystemAdmin?: boolean; onOpenReview?: () => void; standalone?: boolean; initialConversationId?: string };
+type Listing = { conversations: AiConversation[]; capabilities: AiCapabilityInfo[]; model: AssistantModel };
 type MessagePayload = { action: "message"; companyId: number; conversationId: string; requestId: string; text: string; module: string; capability: AiCapabilityId | null; source?: AiRowRef };
 
 async function assistantFetch<T>(url: string, signal: AbortSignal, body?: unknown): Promise<T> {
@@ -61,9 +65,12 @@ function AssistantWorkspace(props: Props) {
     { label:"逾期账款", text:"按客户汇总已逾期的待收金额，列出欠款最多的前 5 家", needs:["finance.read","orders.read","customers.read"] },
     { label:"库存检查", text:"列出可用库存低于 5 的批次，按可用数量从少到多排序", needs:["inventory.read","products.read"] },
   ].filter(example => example.needs.every(permission => props.permissions.includes(permission)));
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!props.standalone);
+  const [minimized, setMinimized] = useState(false);
+  const [pendingReply, setPendingReply] = useState("");
   const [listing, setListing] = useState<Listing | null>(null);
-  const cloud = listing?.model.message.startsWith("百炼 ·");
+  const [media, setMedia] = useState(false);
+  const cloud = listing?.model.intakeProvider === "alibaba_bailian";
   const [conversationId, setConversationId] = useState("");
   const [tasks, setTasks] = useState<AiTask[]>([]);
   const [text, setText] = useState("");
@@ -77,8 +84,8 @@ function AssistantWorkspace(props: Props) {
   const lifetime = useRef<AbortController | null>(null);
   const listEnd = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
-  const initialized = useRef(false);
-  const selectedConversation = useRef("");
+  const initialized = useRef(!!props.initialConversationId);
+  const selectedConversation = useRef(props.initialConversationId || "");
   const loadEpoch = useRef(0);
   const storageKey = `zhixu:ai-conversation:${props.currentUserId}:${props.companyId}`;
   const baseUrl = `/api/assistant?companyId=${props.companyId}`;
@@ -88,18 +95,38 @@ function AssistantWorkspace(props: Props) {
     return () => { controller.abort(); lifetime.current = null; };
   }, []);
 
+  const launch = useCallback(async (replyId?: string) => {
+    if (open) {
+      setMinimized(false);
+      if (replyId && replyId !== selectedConversation.current) setPendingReply(replyId);
+      else panel.current?.focus({ preventScroll: true });
+      return;
+    }
+    const scope = lifetime.current;
+    const result = await openDesktopBusinessWindow({
+      companyId: props.companyId, userId: props.currentUserId,
+      target: { module: "assistant", sourceModule: props.module, ...(replyId ? { conversationId: replyId } : {}) },
+    });
+    if (result.opened || !scope || scope.signal.aborted) return;
+    // Popup blocked or an older desktop shell. Keep this page editable.
+    if (replyId) {
+      initialized.current = true;
+      selectedConversation.current = replyId;
+      setTasks([]); setConversationId(replyId);
+    }
+    setMinimized(false); setOpen(true);
+  }, [open, props.companyId, props.currentUserId, props.module]);
+
   useEffect(() => {
     const showReply = (event: Event) => {
-      const detail=(event as CustomEvent).detail;
-      if (detail?.companyId!==props.companyId || typeof detail.conversationId!=="string" || open) return;
-      initialized.current=true;
-      selectedConversation.current=detail.conversationId;
-      setText(""); setCapability(""); setSelected(null); setRetryPayload(null); setPaperRetry(null);
-      setTasks([]); setConversationId(detail.conversationId); setImporting(false); setOpen(true);
+      const detail = (event as CustomEvent).detail;
+      if (detail?.companyId !== props.companyId) return;
+      const target = validateDesktopWindowTarget({ module: "assistant", conversationId: detail.conversationId });
+      if (target?.conversationId) void launch(target.conversationId);
     };
-    window.addEventListener("zhixu-inbox-reply",showReply);
-    return ()=>window.removeEventListener("zhixu-inbox-reply",showReply);
-  },[props.companyId,open]);
+    window.addEventListener("zhixu-inbox-reply", showReply);
+    return () => window.removeEventListener("zhixu-inbox-reply", showReply);
+  }, [props.companyId, launch]);
 
   const loadConversation = useCallback(async (id: string, signal: AbortSignal) => {
     const epoch = ++loadEpoch.current;
@@ -153,14 +180,33 @@ function AssistantWorkspace(props: Props) {
   const canMail = listing?.capabilities.some(c => c.id === "crm.email");
   const canRank = listing?.capabilities.some(c => c.id === "crm.today");
   const dirty = () => !!panel.current?.querySelector('[data-draft-dirty="true"]');
+  const unfinished = useCallback(() => !!(inFlight.current || running || importing || text.trim() || retryPayload || paperRetry ||
+    panel.current?.querySelector('[data-draft-dirty="true"], [data-assistant-unsaved="true"]')),
+    [running, importing, text, retryPayload, paperRetry]);
+  useEffect(() => {
+    if (!open) return;
+    const guard = (event: BeforeUnloadEvent) => {
+      if (!unfinished()) return;
+      event.preventDefault(); event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", guard);
+    return () => window.removeEventListener("beforeunload", guard);
+  }, [open, unfinished]);
+  function openAttachments(files: File[]) {
+    setMedia(true);
+    window.dispatchEvent(new CustomEvent("zhixu-assistant-files", {
+      detail: { companyId: props.companyId, userId: props.currentUserId, files },
+    }));
+  }
   function protectDraft(){
     if(!dirty()) return false;
     setError("有手工修改尚未保存。请先保存草稿或刷新草稿后再继续。");
     return true;
   }
   function closePanel() {
-    if (protectDraft()) return;
-    setOpen(false);
+    if (unfinished()) { setMinimized(true); return; }
+    setPendingReply(""); setSelected(null); setCapability("");
+    setMedia(false); setOpen(false);
   }
 
   async function selectConversation(id: string) {
@@ -247,12 +293,43 @@ function AssistantWorkspace(props: Props) {
   const candidate = retry ? tasks.find(t=>t.id === retry.id && t.result?.draft?.revision === retry.revision) : latest;
   const editable = candidate?.result?.draft?.kind === "crm.followup" && candidate.result.draft.status === "draft";
   return <>
-    <button type="button" className={styles.trigger} aria-label="AI 助手" title="AI 助手" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><Bot size={18} /><span>AI 助手</span></button>
-    {open && <ModalLayer className={`modal-layer ${styles.layer}`} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); closePanel(); } }}>
-      <button className={`modal-backdrop ${styles.backdrop}`} type="button" aria-label="关闭 AI 助手" onClick={closePanel} />
-      <section ref={panel} className={styles.panel} role="dialog" aria-modal="true" aria-labelledby="ai-assistant-title">
-        <header className={styles.header}><div className={styles.mark}><Bot size={23} /></div><div><h2 id="ai-assistant-title">智序 AI 助手</h2><p>查业务 · 做分析 · 确认后办理</p></div><button type="button" className="icon-only" aria-label="关闭 AI 助手" onClick={closePanel}><X size={20} /></button></header>
+    {!props.standalone && <button type="button" className={styles.trigger} aria-label="AI 助手" title="在独立窗口打开 AI 助手" onClick={() => void launch()}><Bot size={18} /><span>AI 助手</span></button>}
+    {open && <AssistantWindowFrame panel={panel} standalone={props.standalone} minimized={minimized}
+      onMinimize={() => setMinimized(true)} onRestore={() => setMinimized(false)} onClose={closePanel}>
+        {pendingReply && pendingReply !== conversationId && <div className={frame.reply} role="status">
+          客户邮件回复草稿已就绪。
+          <button type="button" disabled={busy} onClick={() => {
+            if (unfinished()) { window.alert("请先处理当前输入、附件或草稿，再切换到客户邮件。"); return; }
+            setMedia(false); void selectConversation(pendingReply); setPendingReply("");
+          }}>查看草稿</button>
+          <button type="button" onClick={() => setPendingReply("")}>稍后</button>
+        </div>}
         <div className={styles.context}><span>{props.companyName}</span><ChevronRight size={13} /><span>{props.moduleLabel}</span><small>仅本人会话</small></div>
+        <div className={mediaStyles.modes} role="group" aria-label="助手模式">
+          <button type="button" aria-pressed={!media} onClick={()=>setMedia(false)}>业务办理</button>
+          <button type="button" aria-pressed={media} onClick={()=>setMedia(true)}>自由对话 · 文件与图片</button>
+        </div>
+        <AiMediaChat visible={media} companyId={props.companyId} userId={props.currentUserId}
+          model={listing?.model} refresh={async () => {
+            const signal = lifetime.current?.signal;
+            if (!signal) return;
+            const updated = await assistantFetch<Listing>(baseUrl, signal);
+            if (!signal.aborted) setListing(updated);
+          }}/>
+        <div hidden={media} className={mediaStyles.business}
+          onDragOver={event => {
+            if (!media && !importing && event.dataTransfer.types.includes("Files")) {
+              event.preventDefault(); event.dataTransfer.dropEffect = "copy";
+            }
+          }}
+          onDrop={event => {
+            if (media || importing || event.defaultPrevented || !event.dataTransfer.files.length) return;
+            event.preventDefault(); openAttachments(Array.from(event.dataTransfer.files));
+          }}
+          onPaste={event => {
+            if (media || importing || event.defaultPrevented || !event.clipboardData.files.length) return;
+            event.preventDefault(); openAttachments(Array.from(event.clipboardData.files));
+          }}>
         <div className={styles.history}><select aria-label="历史会话" value={conversationId} disabled={locked} onChange={event => void selectConversation(event.target.value)}><option value="">新会话</option>{listing?.conversations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}{conversationId && !listing?.conversations.some(item => item.id === conversationId) && <option value={conversationId}>当前会话</option>}</select><button type="button" disabled={locked} onClick={newConversation}><MessageSquarePlus size={16} />新建</button><AiDiagnostics companyId={props.companyId} isSystemAdmin={props.isSystemAdmin === true} /></div>
         <div className={styles.messages} aria-live="polite" aria-busy={busy}>
           {!tasks.length && !sending && !importing && <div className={styles.welcome}>
@@ -284,7 +361,7 @@ function AssistantWorkspace(props: Props) {
                       composer.current?.focus();
                     }:undefined} />)}
                   {result?.importCustomers && canImport && <button type="button" className="secondary-btn" disabled={busy} onClick={() => {if(!protectDraft())setImporting(true);}}>选择客户表格</button>}
-                  {result?.reviewId && <button type="button" className="primary-btn" onClick={() => { props.onOpenReview?.(); setOpen(false); }}>打开审核中心 · {result.reviewId}</button>}
+                  {result?.reviewId && <button type="button" className="primary-btn" onClick={() => { props.onOpenReview?.(); if (!props.standalone) setMinimized(true); }}>打开审核中心 · {result.reviewId}</button>}
                   {result?.mail && <AiCustomerMail companyId={props.companyId} taskId={task.id} initial={result.mail}
                     onChanged={mail=>setTasks(current=>current.map(t=>t.id===task.id && t.result ? {...t,result:{...t.result,mail}}:t))} />}
                   {result?.draft && <AiBusinessDraftEditor companyId={props.companyId} taskId={task.id} initial={result.draft}
@@ -305,11 +382,15 @@ function AssistantWorkspace(props: Props) {
           {pending && <p className={styles.pending}>待补充：{listing?.capabilities.find(item => item.id === pending)?.prompt} 可以切换处理方式或新建会话。</p>}
           {selected ? <div className={styles.ref}>跟进客户 · {selected.label}<button type="button" disabled={busy} onClick={()=>{setSelected(null);setCapability("");setRetryPayload(null);}}>取消选择</button></div>
             : editable && <div className={styles.ref}>可以接着更正这份草稿，例如“回访改到后天”。</div>}
-          <div className={styles.uploads}>{canMail && <button type="button" className="secondary-btn" disabled={busy || !!selected} onClick={()=>{if(protectDraft())return;setCapability("crm.email");setRetryPayload(null);composer.current?.focus();}}>给客户发邮件</button>}{canRank && !!tasks.length && <button type="button" className="secondary-btn" disabled={busy} onClick={()=>void send(undefined,true)}>今天先联系谁</button>}{canImport && <button type="button" className="secondary-btn" disabled={busy} onClick={() => setImporting(true)}>导入客户表 · Excel / CSV</button>}
+          <div className={styles.uploads}>
+            <button type="button" className="secondary-btn" title="在自由对话中分析附件，保留当前业务输入" onClick={() => openAttachments([])}>
+              <Paperclip size={14}/>添加附件
+            </button>
+            {canMail && <button type="button" className="secondary-btn" disabled={busy || !!selected} onClick={()=>{if(protectDraft())return;setCapability("crm.email");setRetryPayload(null);composer.current?.focus();}}>给客户发邮件</button>}{canRank && !!tasks.length && <button type="button" className="secondary-btn" disabled={busy} onClick={()=>void send(undefined,true)}>今天先联系谁</button>}{canImport && <button type="button" className="secondary-btn" disabled={busy} onClick={() => setImporting(true)}>导入客户表 · Excel / CSV</button>}
           {props.permissions.includes("intake.create") && props.permissions.includes("reviews.read") && <div><input ref={fileInput} type="file" hidden accept={cloud ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadPaper(file); }} /><button type="button" className="secondary-btn" disabled={busy} onClick={() => fileInput.current?.click()}>{cloud ? "纸单图片 · 发至百炼识别" : "上传纸质单据 · 照片 / PDF"}</button></div>}</div><form onSubmit={submit}><label className={styles.mode}>处理方式<select aria-label="处理方式" value={capability} disabled={busy || !!selected} onChange={event => {setCapability(event.target.value as AiCapabilityId | "");setRetryPayload(null);}}><option value="">{pending ? "继续补充" : "自动分步办理"}</option>{listing?.capabilities.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><textarea ref={composer} aria-label="输入业务需求" placeholder={selected ? "不用重写客户名，直接粘贴通话内容和回访要求…" : capability ? listing?.capabilities.find(item => item.id === capability)?.prompt : "描述你的需求，Enter 发送，Shift+Enter 换行"} maxLength={4000} rows={3} value={text} disabled={busy} onChange={event => { setText(event.target.value); setRetryPayload(null); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} /><div className={styles.sendRow}><span>{text.length}/4000 · 业务权限随账号校验</span><button type="submit" disabled={busy || (!text.trim() && !capability) || !listing}>{sending ? <LoaderCircle size={16} className={styles.spinner} /> : <Send size={16} />}发送</button></div></form>
         </div>
-      </section>
-    </ModalLayer>}
+        </div>
+    </AssistantWindowFrame>}
   </>;
 }
 

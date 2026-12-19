@@ -26,7 +26,7 @@ export function parseAccountLedgerInput(params: URLSearchParams, exporting = fal
 // Same signed payment semantics as bill/account summaries. Credit notes are deliberately absent.
 const netSql = `CASE b.direction WHEN 'receivable' THEN ${settlementSignedSql} ELSE -(${settlementSignedSql}) END`;
 const incomeCategory = "((b.direction='receivable' AND p.event_type IN ('payment','reversal')) OR (b.direction='payable' AND p.event_type IN ('refund','refund_reversal')))";
-const events = `SELECT p.*,b.bill_number,b.direction,b.source_type,COALESCE(b.order_id,b.purchase_receipt_id) AS source_id,b.source_number,b.party_name,
+const events = `SELECT p.*,b.bill_number,b.direction,b.source_type,COALESCE(b.order_id,b.purchase_receipt_id,b.module_record_id) AS source_id,b.source_number,b.party_name,
   r.inventory_document_id AS source_inventory_document_id,u.display_name AS created_by,
   (${netSql}) AS net_movement,CASE WHEN ${incomeCategory} THEN (${netSql}) ELSE 0::numeric END AS inflow,
   CASE WHEN NOT ${incomeCategory} THEN -(${netSql}) ELSE 0::numeric END AS outflow

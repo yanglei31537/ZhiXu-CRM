@@ -29,114 +29,143 @@ export async function GET(request: Request) {
       : await requireCompanyPermission(request, companyId, entity === "suppliers" ? "suppliers.read" : "products.read");
     const canReadProducts = auth.permissions.includes("products.read");
     const canReadSuppliers = auth.permissions.includes("suppliers.read");
-    const db = await ensureDatabase();
-    const payload: Record<string, unknown> = {};
-    const totals: Partial<Record<"products" | "suppliers", number>> = {};
+    const filtering = request.method === "POST";
+    if (filtering) {
+      requireMutationOrigin(request);
+      if (entity === "all") throw new AuthError("请选择要筛选的资料类型",400,"invalid_catalog_filter");
+    }
+    const engine = filtering ? await import("../../../lib/catalog-filter") : null;
+    const query = engine ? await engine.readFilterRequest(request) : null;
+    const database = await ensureDatabase();
 
-    if ((entity === "all" && canReadProducts) || entity === "categories") {
-      const result = await db.prepare(`SELECT id,company_id,parent_id,code,name,status,sort_order,revision,custom_values,created_at,updated_at
-        FROM product_categories WHERE company_id=?${includeArchived ? "" : " AND status!='archived'"} ORDER BY sort_order,code,id`)
-        .bind(companyId).all<Record<string, unknown>>();
-      const names = new Map(result.results.map(row => [Number(row.id), String(row.name)]));
-      payload.categories = await Promise.all(result.results.map(async row => ({
-        id: Number(row.id), companyId: Number(row.company_id), parentId: nullableNumber(row.parent_id),
-        parentName: row.parent_id == null ? "" : names.get(Number(row.parent_id)) ?? "", code: String(row.code), name: String(row.name),
-        status: String(row.status), sortOrder: Number(row.sort_order), revision: Number(row.revision),
-        customValues: await jsonRecordForResponse(row.custom_values), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
-      })));
-    }
-    if ((entity === "all" && canReadProducts) || entity === "brands") {
-      const result = await db.prepare(`SELECT id,company_id,code,name,status,revision,custom_values,created_at,updated_at
-        FROM product_brands WHERE company_id=?${includeArchived ? "" : " AND status!='archived'"} ORDER BY code,id`)
-        .bind(companyId).all<Record<string, unknown>>();
-      payload.brands = await Promise.all(result.results.map(async row => ({
-        id: Number(row.id), companyId: Number(row.company_id), code: String(row.code), name: String(row.name),
-        status: String(row.status), revision: Number(row.revision), customValues: await jsonRecordForResponse(row.custom_values),
-        createdAt: String(row.created_at), updatedAt: String(row.updated_at),
-      })));
-    }
-    if ((entity === "all" && canReadSuppliers) || entity === "suppliers") {
-      const archivedFilter = includeArchived ? "" : " AND status!='archived'";
-      const fields = ["code", "name", "short_name", "tax_number", "purchasing_department", "purchaser_name", "contact_name"];
-      const searchFilter = q ? ` AND (${fields.map(field => `${field} ${like}`).join(" OR ")})` : "";
-      const searchBindings = q ? Array<string>(fields.length).fill(searchPattern) : [];
-      const [countRow, result] = await Promise.all([
-        db.prepare(`SELECT COUNT(*) AS total FROM suppliers WHERE company_id=?${archivedFilter}${searchFilter}`)
-          .bind(companyId, ...searchBindings).first<Record<string, unknown>>(),
-        db.prepare(`SELECT id,company_id,code,name,short_name,tax_number,contact_name,contact_phone,address,bank_name,
-          bank_account_encrypted,purchasing_department,purchaser_name,settlement_method,status,revision,custom_values,created_at,updated_at
-        FROM suppliers WHERE company_id=?${archivedFilter}${searchFilter} ORDER BY code,id LIMIT ? OFFSET ?`)
-          .bind(companyId, ...searchBindings, pageSize, offset).all<Record<string, unknown>>(),
-      ]);
-      totals.suppliers = Number(countRow?.total ?? 0);
-      payload.suppliers = await Promise.all(result.results.map(async row => ({
-        id: Number(row.id), companyId: Number(row.company_id), code: String(row.code), name: String(row.name), shortName: String(row.short_name ?? ""),
-        taxNumber: String(row.tax_number ?? ""), contactName: String(row.contact_name ?? ""), phone: maskPhone(String(row.contact_phone ?? "")),
-        address: String(row.address ?? ""), bankName: String(row.bank_name ?? ""),
-        bankAccountMasked: await bankAccountForResponse(String(row.bank_account_encrypted ?? ""), false),
-        purchasingDepartment: String(row.purchasing_department ?? ""), purchaserName: String(row.purchaser_name ?? ""),
-        settlementMethod: String(row.settlement_method ?? ""), status: String(row.status), revision: Number(row.revision),
-        customValues: await jsonRecordForResponse(row.custom_values), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
-      })));
-    }
-    if ((entity === "all" && canReadProducts) || entity === "products") {
-      const supplierProjection = canReadSuppliers
-        ? ",p.primary_supplier_id,s.name AS supplier_name"
-        : ",NULL AS primary_supplier_id,'' AS supplier_name";
-      const supplierJoin = canReadSuppliers ? "LEFT JOIN suppliers s ON s.id=p.primary_supplier_id AND s.company_id=p.company_id" : "";
-      const archivedFilter = includeArchived ? "" : " AND p.status!='archived'";
-      const fields = ["p.code", "p.name", "p.specification", "p.model", "p.barcode", "c.name", "b.name", ...(canReadSuppliers ? ["s.name"] : [])];
-      // The uncorrelated membership test scopes external codes once per query.
-      // Multiple source systems matching a product must not multiply the count or page rows.
-      const searchFilter = q ? ` AND (${fields.map(field => `${field} ${like}`).join(" OR ")}
-        OR p.id IN (SELECT e.product_id FROM product_external_codes e WHERE e.company_id=? AND e.external_code ${like}))` : "";
-      const searchBindings = q ? [...Array<string>(fields.length).fill(searchPattern), companyId, searchPattern] : [];
-      const [countRow, productResult] = await Promise.all([
-        db.prepare(`SELECT COUNT(*) AS total FROM products p
-          LEFT JOIN product_categories c ON c.id=p.category_id AND c.company_id=p.company_id
-          LEFT JOIN product_brands b ON b.id=p.brand_id AND b.company_id=p.company_id
-          ${supplierJoin}
-          WHERE p.company_id=?${archivedFilter}${searchFilter}`)
-          .bind(companyId, ...searchBindings).first<Record<string, unknown>>(),
-        db.prepare(`SELECT p.id,p.company_id,p.category_id,p.brand_id,p.code,p.name,p.specification,p.model,p.barcode,
-            p.unit,p.tax_rate,p.status,p.revision,p.custom_values,p.created_at,p.updated_at,c.name AS category_name,b.name AS brand_name${supplierProjection}
-          FROM products p LEFT JOIN product_categories c ON c.id=p.category_id AND c.company_id=p.company_id
-          LEFT JOIN product_brands b ON b.id=p.brand_id AND b.company_id=p.company_id
-          ${supplierJoin}
-          WHERE p.company_id=?${archivedFilter}${searchFilter} ORDER BY p.code,p.id LIMIT ? OFFSET ?`)
-          .bind(companyId, ...searchBindings, pageSize, offset).all<Record<string, unknown>>(),
-      ]);
-      totals.products = Number(countRow?.total ?? 0);
-      const productIds = productResult.results.map(row => Number(row.id));
-      const codeRows = productIds.length
-        ? (await db.prepare(`SELECT id,product_id,source_system,external_code FROM product_external_codes
-            WHERE company_id=? AND product_id IN (${productIds.map(() => "?").join(",")}) ORDER BY product_id,source_system,id`)
-          .bind(companyId, ...productIds).all<Record<string, unknown>>()).results
-        : [];
-      const externalCodes = new Map<number, Array<Record<string, unknown>>>();
-      for (const row of codeRows) {
-        const productId = Number(row.product_id);
-        const values = externalCodes.get(productId) ?? [];
-        values.push({ id: Number(row.id), sourceSystem: String(row.source_system), externalCode: String(row.external_code) });
-        externalCodes.set(productId, values);
+    // Count, candidate scan and page must agree even during concurrent edits.
+    async function list(db: Db) {
+      if (query) await db.prepare("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY").run();
+      const select = (source: Omit<import("../../../lib/catalog-filter").Source,"companyId">) =>
+        engine && query ? engine.selectCatalog(db,{...source,companyId},query) : {clause:"",bindings:[],total:undefined,choices:undefined};
+      const payload: Record<string, unknown> = {};
+      const totals: Partial<Record<"products" | "suppliers", number>> = {};
+
+      if ((entity === "all" && canReadProducts) || entity === "categories") {
+        const where = "company_id=?" + (includeArchived?"":" AND status!='archived'");
+        const selected = await select({entity:"categories",from:"product_categories",where,args:[companyId],order:"sort_order,code,id",offset:0});
+        if (selected.choices) return noStore(Response.json(selected.choices));
+        const result = await db.prepare(`SELECT id,company_id,parent_id,code,name,status,sort_order,revision,custom_values,created_at,updated_at,
+          (SELECT pc.name FROM product_categories pc WHERE pc.id=product_categories.parent_id AND pc.company_id=product_categories.company_id) AS parent_name
+          FROM product_categories WHERE ${where}${selected.clause} ORDER BY sort_order,code,id`)
+          .bind(companyId,...selected.bindings).all<Record<string, unknown>>();
+        payload.categories = await Promise.all(result.results.map(async row => ({
+          id: Number(row.id), companyId: Number(row.company_id), parentId: nullableNumber(row.parent_id),
+          parentName: String(row.parent_name ?? ""), code: String(row.code), name: String(row.name),
+          status: String(row.status), sortOrder: Number(row.sort_order), revision: Number(row.revision),
+          customValues: await jsonRecordForResponse(row.custom_values), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+        })));
       }
-      payload.products = await Promise.all(productResult.results.map(async row => ({
-        id: Number(row.id), companyId: Number(row.company_id), categoryId: nullableNumber(row.category_id), brandId: nullableNumber(row.brand_id),
-        primarySupplierId: nullableNumber(row.primary_supplier_id), categoryName: String(row.category_name ?? ""), brandName: String(row.brand_name ?? ""),
-        supplierName: String(row.supplier_name ?? ""), code: String(row.code), name: String(row.name), specification: String(row.specification ?? ""),
-        model: String(row.model ?? ""), barcode: String(row.barcode ?? ""), unit: String(row.unit ?? ""), taxRate: Number(row.tax_rate ?? 0),
-        status: String(row.status), revision: Number(row.revision), externalCodes: externalCodes.get(Number(row.id)) ?? [],
-        customValues: await jsonRecordForResponse(row.custom_values), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
-      })));
+      if ((entity === "all" && canReadProducts) || entity === "brands") {
+        const where = "company_id=?" + (includeArchived?"":" AND status!='archived'");
+        const selected = await select({entity:"brands",from:"product_brands",where,args:[companyId],order:"code,id",offset:0});
+        if (selected.choices) return noStore(Response.json(selected.choices));
+        const result = await db.prepare(`SELECT id,company_id,code,name,status,revision,custom_values,created_at,updated_at
+          FROM product_brands WHERE ${where}${selected.clause} ORDER BY code,id`)
+          .bind(companyId,...selected.bindings).all<Record<string, unknown>>();
+        payload.brands = await Promise.all(result.results.map(async row => ({
+          id: Number(row.id), companyId: Number(row.company_id), code: String(row.code), name: String(row.name),
+          status: String(row.status), revision: Number(row.revision), customValues: await jsonRecordForResponse(row.custom_values),
+          createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+        })));
+      }
+      if ((entity === "all" && canReadSuppliers) || entity === "suppliers") {
+        const archivedFilter = includeArchived ? "" : " AND status!='archived'";
+        const fields = ["code", "name", "short_name", "tax_number", "purchasing_department", "purchaser_name", "contact_name"];
+        const searchFilter = q ? ` AND (${fields.map(field => `${field} ${like}`).join(" OR ")})` : "";
+        const searchBindings = q ? Array<string>(fields.length).fill(searchPattern) : [];
+        const selected = await select({entity:"suppliers",from:"suppliers",where:"company_id=?"+archivedFilter+searchFilter,
+          args:[companyId,...searchBindings],order:"code,id",offset,limit:pageSize});
+        if (selected.choices) return noStore(Response.json(selected.choices));
+        const [countRow, result] = await Promise.all([
+          selected.total !== undefined ? {total:selected.total} : db.prepare(`SELECT COUNT(*) AS total FROM suppliers WHERE company_id=?${archivedFilter}${searchFilter}${selected.clause}`)
+            .bind(companyId, ...searchBindings, ...selected.bindings).first<Record<string, unknown>>(),
+          db.prepare(`SELECT id,company_id,code,name,short_name,tax_number,contact_name,contact_phone,address,bank_name,
+            bank_account_encrypted,purchasing_department,purchaser_name,settlement_method,status,revision,custom_values,created_at,updated_at
+          FROM suppliers WHERE company_id=?${archivedFilter}${searchFilter}${selected.clause} ORDER BY code,id LIMIT ? OFFSET ?`)
+            .bind(companyId, ...searchBindings, ...selected.bindings, pageSize, selected.total===undefined ? offset : 0).all<Record<string, unknown>>(),
+        ]);
+        totals.suppliers = Number(countRow?.total ?? 0);
+        payload.suppliers = await Promise.all(result.results.map(async row => ({
+          id: Number(row.id), companyId: Number(row.company_id), code: String(row.code), name: String(row.name), shortName: String(row.short_name ?? ""),
+          taxNumber: String(row.tax_number ?? ""), contactName: String(row.contact_name ?? ""), phone: maskPhone(String(row.contact_phone ?? "")),
+          address: String(row.address ?? ""), bankName: String(row.bank_name ?? ""),
+          bankAccountMasked: await bankAccountForResponse(String(row.bank_account_encrypted ?? ""), false),
+          purchasingDepartment: String(row.purchasing_department ?? ""), purchaserName: String(row.purchaser_name ?? ""),
+          settlementMethod: String(row.settlement_method ?? ""), status: String(row.status), revision: Number(row.revision),
+          customValues: await jsonRecordForResponse(row.custom_values), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+        })));
+      }
+      if ((entity === "all" && canReadProducts) || entity === "products") {
+        const supplierProjection = canReadSuppliers
+          ? ",p.primary_supplier_id,s.name AS supplier_name"
+          : ",NULL AS primary_supplier_id,'' AS supplier_name";
+        const supplierJoin = canReadSuppliers ? "LEFT JOIN suppliers s ON s.id=p.primary_supplier_id AND s.company_id=p.company_id" : "";
+        const archivedFilter = includeArchived ? "" : " AND p.status!='archived'";
+        const fields = ["p.code", "p.name", "p.specification", "p.model", "p.barcode", "c.name", "b.name", ...(canReadSuppliers ? ["s.name"] : [])];
+        // The uncorrelated membership test scopes external codes once per query.
+        // Multiple source systems matching a product must not multiply the count or page rows.
+        const searchFilter = q ? ` AND (${fields.map(field => `${field} ${like}`).join(" OR ")}
+          OR p.id IN (SELECT e.product_id FROM product_external_codes e WHERE e.company_id=? AND e.external_code ${like}))` : "";
+        const searchBindings = q ? [...Array<string>(fields.length).fill(searchPattern), companyId, searchPattern] : [];
+        const selected = await select({entity:"products",
+          from:`products p LEFT JOIN product_categories c ON c.id=p.category_id AND c.company_id=p.company_id
+            LEFT JOIN product_brands b ON b.id=p.brand_id AND b.company_id=p.company_id ${supplierJoin}`,
+          where:"p.company_id=?"+archivedFilter+searchFilter,args:[companyId,...searchBindings],order:"p.code,p.id",offset,limit:pageSize});
+        if (selected.choices) return noStore(Response.json(selected.choices));
+        const [countRow, productResult] = await Promise.all([
+          selected.total !== undefined ? {total:selected.total} : db.prepare(`SELECT COUNT(*) AS total FROM products p
+            LEFT JOIN product_categories c ON c.id=p.category_id AND c.company_id=p.company_id
+            LEFT JOIN product_brands b ON b.id=p.brand_id AND b.company_id=p.company_id
+            ${supplierJoin}
+            WHERE p.company_id=?${archivedFilter}${searchFilter}${selected.clause}`)
+            .bind(companyId, ...searchBindings, ...selected.bindings).first<Record<string, unknown>>(),
+          db.prepare(`SELECT p.id,p.company_id,p.category_id,p.brand_id,p.code,p.name,p.specification,p.model,p.barcode,
+              p.unit,p.tax_rate,p.status,p.revision,p.custom_values,p.created_at,p.updated_at,c.name AS category_name,b.name AS brand_name${supplierProjection}
+            FROM products p LEFT JOIN product_categories c ON c.id=p.category_id AND c.company_id=p.company_id
+            LEFT JOIN product_brands b ON b.id=p.brand_id AND b.company_id=p.company_id
+            ${supplierJoin}
+            WHERE p.company_id=?${archivedFilter}${searchFilter}${selected.clause} ORDER BY p.code,p.id LIMIT ? OFFSET ?`)
+            .bind(companyId, ...searchBindings, ...selected.bindings, pageSize, selected.total===undefined ? offset : 0).all<Record<string, unknown>>(),
+        ]);
+        totals.products = Number(countRow?.total ?? 0);
+        const productIds = productResult.results.map(row => Number(row.id));
+        const codeRows = productIds.length
+          ? (await db.prepare(`SELECT id,product_id,source_system,external_code FROM product_external_codes
+              WHERE company_id=? AND product_id IN (${productIds.map(() => "?").join(",")}) ORDER BY product_id,source_system,id`)
+            .bind(companyId, ...productIds).all<Record<string, unknown>>()).results
+          : [];
+        const externalCodes = new Map<number, Array<Record<string, unknown>>>();
+        for (const row of codeRows) {
+          const productId = Number(row.product_id);
+          const values = externalCodes.get(productId) ?? [];
+          values.push({ id: Number(row.id), sourceSystem: String(row.source_system), externalCode: String(row.external_code) });
+          externalCodes.set(productId, values);
+        }
+        payload.products = await Promise.all(productResult.results.map(async row => ({
+          id: Number(row.id), companyId: Number(row.company_id), categoryId: nullableNumber(row.category_id), brandId: nullableNumber(row.brand_id),
+          primarySupplierId: nullableNumber(row.primary_supplier_id), categoryName: String(row.category_name ?? ""), brandName: String(row.brand_name ?? ""),
+          supplierName: String(row.supplier_name ?? ""), code: String(row.code), name: String(row.name), specification: String(row.specification ?? ""),
+          model: String(row.model ?? ""), barcode: String(row.barcode ?? ""), unit: String(row.unit ?? ""), taxRate: Number(row.tax_rate ?? 0),
+          status: String(row.status), revision: Number(row.revision), externalCodes: externalCodes.get(Number(row.id)) ?? [],
+          customValues: await jsonRecordForResponse(row.custom_values), createdAt: String(row.created_at), updatedAt: String(row.updated_at),
+        })));
+      }
+      if (entity === "products" || entity === "suppliers") {
+        const total = totals[entity] ?? 0;
+        payload.pagination = pagination(entity, page, pageSize, total, q);
+      } else if (entity === "all") {
+        const total = (totals.products ?? 0) + (totals.suppliers ?? 0);
+        payload.pagination = { entity, page, pageSize, total, q, totals };
+      }
+      return noStore(Response.json(payload));
     }
-    if (entity === "products" || entity === "suppliers") {
-      const total = totals[entity] ?? 0;
-      payload.pagination = pagination(entity, page, pageSize, total, q);
-    } else if (entity === "all") {
-      const total = (totals.products ?? 0) + (totals.suppliers ?? 0);
-      payload.pagination = { entity, page, pageSize, total, q, totals };
-    }
-    return noStore(Response.json(payload));
+    return await (query ? database.transaction(list) : list(database));
   } catch (error) { return jsonError(error); }
 }
 

@@ -51,7 +51,7 @@ function harness(component = "ProductionWorkspace", props = {}, override) {
   const navigation = {}; vm.runInNewContext(compile(navigationSource), { exports: navigation });
   const guard = {}; vm.runInNewContext(compile(guardSource), { exports: guard, require: () => react, window: { confirm(message) { confirmations.push(message); return confirmReplies.shift() ?? false; } } });
   const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": dates, "../../lib/production-ui": math, "../../lib/inventory-source-navigation": navigation,
-    "./ProductionPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) }, "./ConfigurableDataTable": { default: Symbol("table") }, "./ModalLayer": { default: Symbol("portal"), notifyWorkspaceNavigation() { navigationEvents.push("navigate"); } },
+    "./ProductionPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) }, "./BusinessFields": { BusinessFields: () => null, BusinessValues: () => null, businessFieldPayload: form => form?.businessFields ? {businessFields:form.businessFields} : {} }, "./ConfigurableDataTable": { default: Symbol("table") }, "./ModalLayer": { default: Symbol("portal"), notifyWorkspaceNavigation() { navigationEvents.push("navigate"); } },
     "./useDialogDismissGuard": guard, "./GuardedModalLayer": { notifyWorkspaceFormSaved(form) { form.saved = (form.saved ?? 0) + 1; } },
   };
   const exports = {};
@@ -107,6 +107,19 @@ function prepare(h, action) {
   if (action === "issue") change(find(tree, "select", props => props["aria-label"] === "RM库存批次"), JSON.stringify([2, 101, "B1"]));
   return h.draw();
 }
+for (const action of ["create_bom", "create_work_order", "approve"]) {
+  test(action + " submits scoped business fields only when creating the document", async () => {
+    const setup = spec(action);
+    const h = harness(setup.component, { ...setup.props, onClose() {}, onSaved() {} }, (_url, init) => init?.method === "POST" ? ok({ ...setup.result, replayed:false }) : undefined);
+    const tree = prepare(h,action);
+    const submitted = event(); submitted.currentTarget.businessFields = { code: "隔离测试", grade: 0 };
+    find(tree,"form").props.onSubmit(submitted); await tick();
+    const [post] = posts(h);
+    assert.equal(post.body.action,action);
+    assert.deepEqual(post.body.businessFields,action === "approve" ? undefined : submitted.currentTarget.businessFields);
+  });
+}
+
 function prepareReturn(h) {
   let tree = h.draw(); h.flushEffects();
   change(field(tree, "退料日期 *"), returned.materialReturn.businessDate); change(field(tree, "退料并终止原因 *"), returned.materialReturn.reason);

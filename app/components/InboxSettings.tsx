@@ -47,7 +47,7 @@ export default function InboxSettings({companyId}:{companyId:number}){
       <span className={styles.badge} data-active={!!config?.enabled}>{!config?"正在读取":config.enabled?"已启用":"未启用"}</span>
     </div>
     {config?.enabled&&<div className={styles.stats}><strong>{config.username}</strong><span>{config.host}</span>
-      <span>{config.summaryEnabled?"已开百炼摘要":"仅在本机归档"}</span>
+      <span>{config.summaryEnabled?"已开 AI 摘要":"仅在本机归档"}</span>
       <span>最近检查 {config.lastSyncAt?new Date(config.lastSyncAt).toLocaleString("zh-CN"):"尚未检查"}</span>
       <span>最近一次归档 {config.received} 封，跳过 {config.skipped} 封</span></div>}
     <p>智序服务运行时每分钟检查一次。首次启用仅收取之后的新信。只有发件地址唯一匹配有效联系人的邮件，才会进入客户跟进。陌生地址、多人共用地址、超大邮件及附件请到原邮箱查看。</p>
@@ -55,8 +55,8 @@ export default function InboxSettings({companyId}:{companyId:number}){
       <label>IMAP 收件服务器<input name="host" maxLength={253} required defaultValue={config.host} autoComplete="off" placeholder="邮件服务商提供的域名"/></label>
       <label>共享邮箱账号<input name="username" maxLength={254} required defaultValue={config.username} autoComplete="off" placeholder="通常是完整邮箱地址"/></label>
       <label>收件授权码<input name="password" maxLength={1024} required={!config.enabled} type="password" autoComplete="new-password" placeholder={config.enabled?"同一账号留空可沿用":"在邮箱中启用 IMAP 后获取"}/></label>
-      <label className={styles.check}><input type="checkbox" name="summary" defaultChecked={config.summaryEnabled}/>自动生成百炼 AI 摘要（可选）</label>
-      <p>打开后，已匹配来信的主题和正文前 3,000 字会发送至 本公司启用的 AI 服务，可能产生费用。请先确认公司允许。关闭时仍可正常收信。客户邮件不会自动触发业务操作。</p>
+      <label className={styles.check}><input type="checkbox" name="summary" defaultChecked={config.summaryEnabled}/>自动生成 AI 摘要（可选）</label>
+      <p>打开后，已匹配来信的主题和正文前 3,000 字会发送至「系统设置 → AI 服务」中当前的公司默认服务，可能产生费用。请先确认公司允许。关闭时仍可正常收信。客户邮件不会自动触发业务操作。</p>
       <div className={styles.actions}><button type="submit" className="primary-btn" disabled={busy}>{busy?"连接测试中…":"测试并启用"}</button>
         <button type="button" className="secondary-btn" disabled={busy} onClick={()=>{edit(false);fail("");}}>取消</button></div>
     </form> : <div className={styles.actions}>

@@ -1,3 +1,5 @@
+import { updateCustomerFields } from "../../../../lib/customer-custom-values";
+import { jsonRecordForResponse } from "../../../../lib/enterprise-api-security";
 import { ensureDatabase, jsonError } from "../../../../db/runtime";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../lib/auth";
 import { bankAccountForResponse, decryptStoredBankAccount, encryptSecret } from "../../../../lib/secrets";
@@ -33,7 +35,7 @@ export async function GET(request: Request, context: RouteContext) {
     const auditRows = auditResult.results.slice(0, 50);
     const audit = await Promise.all(auditRows.map(safeCustomerAudit));
     const canReadOrders = auth.permissions.includes("orders.read");
-    return Response.json({ customer: { id:Number(customer.id), groupId:Number(customer.customer_group_id), groupCode:String(customer.group_code), groupName:String(customer.group_name), groupStatus:String(customer.group_status), groupRevision:Number(customer.group_revision), isPrimary:Number(customer.is_primary) === 1, code:String(customer.code), name:String(customer.name), taxNumber:String(customer.tax_number ?? ""), contactName:String(customer.contact_name ?? ""), contactPhone:String(customer.contact_phone ?? ""), status:String(customer.status), invoiceAddress:String(customer.invoice_address ?? ""), invoicePhone:String(customer.invoice_phone ?? ""), bankName:String(customer.bank_name ?? ""), bankAccount, version:Number(customer.version ?? 1), approvedAt:String(customer.approved_at ?? ""), canReadOrders, orderCount:canReadOrders ? Number(customer.order_count) : null, totalAmount:canReadOrders ? Number(customer.total_amount) : null }, audit, auditHasMore, auditNextCursor: auditHasMore && auditRows.length ? Number(auditRows[auditRows.length - 1].id) : null });
+    return Response.json({ customer: { customValues: await jsonRecordForResponse(customer.custom_values), id:Number(customer.id), groupId:Number(customer.customer_group_id), groupCode:String(customer.group_code), groupName:String(customer.group_name), groupStatus:String(customer.group_status), groupRevision:Number(customer.group_revision), isPrimary:Number(customer.is_primary) === 1, code:String(customer.code), name:String(customer.name), taxNumber:String(customer.tax_number ?? ""), contactName:String(customer.contact_name ?? ""), contactPhone:String(customer.contact_phone ?? ""), status:String(customer.status), invoiceAddress:String(customer.invoice_address ?? ""), invoicePhone:String(customer.invoice_phone ?? ""), bankName:String(customer.bank_name ?? ""), bankAccount, version:Number(customer.version ?? 1), approvedAt:String(customer.approved_at ?? ""), canReadOrders, orderCount:canReadOrders ? Number(customer.order_count) : null, totalAmount:canReadOrders ? Number(customer.total_amount) : null }, audit, auditHasMore, auditNextCursor: auditHasMore && auditRows.length ? Number(auditRows[auditRows.length - 1].id) : null }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return jsonError(error); }
 }
 
@@ -99,11 +101,11 @@ export async function PUT(request: Request, context: RouteContext) {
     };
     const changedFields = changedSnapshotFields(before, after);
     if (requestedBankAccount !== previousBankAccount) changedFields.push("bankAccount");
-    if (!changedFields.length) return Response.json({ error: "资料没有发生变化，无需保存" }, { status: 400 });
     const outcome = await db.transaction(async transaction => {
-      const lockedCustomer = await transaction.prepare("SELECT status,is_primary,customer_group_id,name FROM customers WHERE id=? AND company_id=? FOR UPDATE")
-        .bind(id, companyId).first<{ status: string; is_primary: number; customer_group_id: number; name: string }>();
+      const lockedCustomer = await transaction.prepare("SELECT status,is_primary,customer_group_id,name,custom_values FROM customers WHERE id=? AND company_id=? FOR UPDATE")
+        .bind(id, companyId).first<{ status: string; is_primary: number; customer_group_id: number; name: string; custom_values: unknown }>();
       if (!lockedCustomer) return { kind: "missing" as const };
+      const customValues = await updateCustomerFields(transaction, companyId, "customer", lockedCustomer.custom_values, payload.customValues, changedFields);
       const correctingArchived = lockedCustomer.status === "archived";
       const resolvedNeedsUpdate = lockedCustomer.status === "needs_update" && resolvedStatus === "active";
       let nextVersion = 1;
@@ -122,8 +124,8 @@ export async function PUT(request: Request, context: RouteContext) {
         nextVersion = 2;
       }
       const writes = [
-        transaction.prepare("UPDATE customers SET name=?,tax_number=?,contact_name=?,contact_phone=?,status=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=?")
-          .bind(nextName, nextTaxNumber, nextContactName, nextContactPhone, resolvedStatus, id, companyId),
+        transaction.prepare("UPDATE customers SET name=?,tax_number=?,contact_name=?,contact_phone=?,status=?,custom_values=?::jsonb,updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=?")
+          .bind(nextName, nextTaxNumber, nextContactName, nextContactPhone, resolvedStatus, customValues, id, companyId),
         transaction.prepare("INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)")
           .bind(companyId, auth.user.id, auth.user.displayName, "correct", "customer", String(id), JSON.stringify({ reason, changedFields, before, after, protectedSnapshots: { beforeBankAccountEncrypted: previousEncryptedBankAccount, afterBankAccountEncrypted: encryptedBankAccount }, previousVersion: expectedVersion, nextVersion, correctingArchived, resolvedNeedsUpdate })),
       ];

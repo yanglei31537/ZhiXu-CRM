@@ -92,6 +92,10 @@ test("all five column definitions render through the actual shared table with ac
   const layout = {}, table = {};
   vm.runInNewContext(compile(await readFile(new URL("../lib/table-column-layout.ts", import.meta.url), "utf8")), { exports: layout });
   const dependencies = { react: React, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/table-column-layout": layout,
+    "../../lib/business-field-types": { isExtended: () => false },
+    "./BusinessFields": { useBusinessValues: () => ({ values: {} }) },
+    "./CustomFieldValuesEditor": { useCustomFieldDefinitions: () => ({ fields: [] }) },
+    "./InlineFieldSettings": { FieldSetupButton: () => null },
     "./ModalLayer": { default: ({ children }) => React.createElement("div", null, children) },
     "./useDialogDismissGuard": { useDialogDismissGuard: ({ onClose }) => ({ requestClose: onClose, captureProps: {} }) },
     "./ConfigurableDataTable.module.css": { default: new Proxy({}, { get: (_, key) => String(key) }) } };

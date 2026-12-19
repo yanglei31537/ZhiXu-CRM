@@ -33,7 +33,7 @@ function tableElements(name) {
 function evaluate(element, extra = {}) {
   const opened = [], navigated = [], exports = {}, style = new Proxy({}, { get: (_target, key) => String(key) });
   const context = { exports, ConfigurableDataTable: "configurable-table", data: { orders: [fixture], bills: [fixture], returns: [fixture] }, accounts: [fixture], loading: false,
-    PackageCheck: "icon", Truck: "icon", Wallet: "icon", Undo2: "icon", styles: style, ledger: style, query: "", status: "", canWrite: true,
+    FieldSetupButton:"fieldSetup", PackageCheck: "icon", Truck: "icon", Wallet: "icon", Undo2: "icon", styles: style, ledger: style, query: "", status: "", canWrite: true,
     kind: "sales_return", tab: "payable", billName: "应付", today: "2026-02-01", permissions: ["inventory.read", "orders.read", "finance.read"],
     openCreate() {}, openDetail: id => { opened.push(id); }, setLedgerAccountId: id => { opened.push(id); }, usable: () => true, busyRef: { current: false }, requestIdentity: { current: null }, hasPendingForm: () => false, money: value => `¥${value}`, cents: value => BigInt(value.split(".").join("")),
     STATUS: { partial: "部分收货" }, ORDER_STATUS: { partial: "待完成" }, FULFILLMENT: { partial_shipped: "部分发货" }, BILL_STATUS: { partial: "部分结清" }, SOURCE_LABEL: { purchase_receipt: "采购收货单" }, financialLabel: () => "已抵减",

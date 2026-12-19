@@ -1,6 +1,7 @@
 import { createId, ensureDatabase, jsonError } from "../../../../db/runtime";
 import { AuthError, requireCompanyPermission, requireMutationOrigin } from "../../../../lib/auth";
 import { encryptSecret } from "../../../../lib/secrets";
+import { storeBusinessFields } from "../../../../lib/business-fields";
 import {
   DATA_IMPORT_MAX_BYTES, DATA_IMPORT_MAX_COLUMNS, DATA_IMPORT_MAX_ROWS,
   DATA_IMPORT_MAX_SHEET_ROWS,
@@ -75,7 +76,7 @@ export async function POST(request: Request) {
   try {
     requireMutationOrigin(request);
     const payload = plainObject(await request.json());
-    assertOnlyKeys(payload, ["companyId", "name", "sourceProvider", "description", "moduleTypes"]);
+    assertOnlyKeys(payload, ["companyId", "name", "sourceProvider", "description", "moduleTypes", "businessFields"]);
     const companyId = positiveInteger(payload.companyId, "\u516c\u53f8");
     const auth = await requireCompanyPermission(request, companyId, "migrations.create");
     const name = requiredText(payload.name, "\u9879\u76ee\u540d\u79f0", 200);
@@ -94,6 +95,7 @@ export async function POST(request: Request) {
         VALUES (?,?,?,?,'draft',?,1,?::jsonb) RETURNING id,status,revision,created_at`)
         .bind(id, companyId, name, sourceProvider, auth.user.id, JSON.stringify(summary)).first<Record<string, unknown>>();
       if (!inserted) throw new Error("\u8fc1\u79fb\u9879\u76ee\u521b\u5efa\u5931\u8d25");
+      await storeBusinessFields(transaction, companyId, "migration_project", id, payload.businessFields);
       await transaction.prepare(`INSERT INTO audit_logs
         (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,'create','migration_project',?,?)`)
         .bind(companyId, auth.user.id, auth.user.displayName, id, safeAuditJson({ name, sourceProvider, moduleTypes, hasDescription: Boolean(description), status: "draft" })).run();

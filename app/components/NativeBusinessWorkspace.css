@@ -2,6 +2,8 @@
 .enterprise-shell.has-native-workspace .topbar{position:relative;flex:0 0 61px}
 .native-business-workspace{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:#f6f8fb}
 .native-business-workspace.is-standalone{height:100dvh;width:100%;margin:0}
+.native-workspace-home{border:0;border-right:1px solid #dfe5ef;background:url("/favicon.svg") left center / 23px 23px no-repeat;color:#12243d;font-size:14px;font-weight:650;padding:4px 10px 4px 29px;cursor:pointer}
+.native-workspace-home:hover,.native-workspace-home:focus-visible{color:#245fba;text-decoration:underline}
 .native-business-heading{flex:0 0 auto;min-height:46px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 20px;background:#fff;border-bottom:1px solid #dfe5ef;color:#30425a}
 .native-business-heading>div{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap}.native-business-heading strong{font-size:14px}.native-business-identity span{font-size:12px;color:#66778d}
 .native-business-heading>button,.native-window-notice button{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;padding:6px 10px;border:1px solid #cbd9eb;border-radius:6px;background:#fff;color:#245fba;font-size:12px;cursor:pointer}

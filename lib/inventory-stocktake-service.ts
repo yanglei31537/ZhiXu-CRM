@@ -78,7 +78,7 @@ async function seal(db: Db, companyId: number, value: Stocktake) {
   return { ...value, documentCustomValues: header!.document_custom_values as Row, lines: value.lines.map(line => ({ ...line, customValues: values.get(line.id)! })) };
 }
 async function unseal(value: Stocktake): Promise<Stocktake> { return { ...value, documentCustomValues: await jsonRecordForResponse(value.documentCustomValues), lines: await Promise.all(value.lines.map(async l => ({ ...l, customValues: await jsonRecordForResponse(l.customValues) }))) }; }
-export async function getInventoryStocktakes(db: Db, companyId: number, params: URLSearchParams) {
+export async function getInventoryStocktakes(db: Db, companyId: number, params: URLSearchParams, includeDocumentFields = false) {
   const allowed = new Set(["companyId", "page", "pageSize", "q", "status", "warehouseId", "id", "historyRevision", "optionsOnly", "productQuery"]);
   for (const key of params.keys()) if (!allowed.has(key) || params.getAll(key).length !== 1) stocktakeFault(key, "盘点查询参数不支持或重复");
   if (params.get("optionsOnly") === "1") return { options: await getOptions(db, companyId, optionalText(params.get("productQuery"), "商品搜索", 120)) };
@@ -98,7 +98,10 @@ export async function getInventoryStocktakes(db: Db, companyId: number, params: 
   const where = "s.company_id=? AND (?='' OR s.status=?) AND (?=0 OR s.warehouse_id=?) AND (?='' OR s.number ILIKE ? OR s.reason ILIKE ? OR s.warehouse_name ILIKE ?)", args = [companyId, status, status, warehouseId, warehouseId, q, literalLike(q), literalLike(q), literalLike(q)];
   const total = await db.prepare(`SELECT count(*) AS n FROM inventory_stocktakes s WHERE ${where}`).bind(...args).first<{ n: number }>();
   const rows = (await db.prepare(`${headerSql} WHERE ${where} ORDER BY s.created_at DESC,s.id DESC LIMIT ? OFFSET ?`).bind(...args, pageSize, (page - 1) * pageSize).all<Row>()).results;
-  return { stocktakes: rows.map(mapHeader), total: num(total!.n), page, pageSize, options: { warehouses: (await getOptions(db, companyId)).warehouses } };
+  const stocktakes = includeDocumentFields
+    ? await Promise.all(rows.map(async row => ({ ...mapHeader(row), customValues: await jsonRecordForResponse(row.document_custom_values) })))
+    : rows.map(mapHeader);
+  return { stocktakes, total: num(total!.n), page, pageSize, options: { warehouses: (await getOptions(db, companyId)).warehouses } };
 }
 
 export async function mutateInventoryStocktake(db: Db, companyId: number, actor: Actor, payload: Row, options: { quantitiesOnly?: boolean } = {}): Promise<StocktakeMutationResult> {
@@ -113,8 +116,12 @@ export async function mutateInventoryStocktake(db: Db, companyId: number, actor:
     let id: number;
     if (input.action === "create") {
       const w = await warehouse(tx, companyId, input.warehouseId), snapshot = await readBaseline(tx, companyId, input.warehouseId);
-      const created = await tx.prepare(`INSERT INTO inventory_stocktakes(company_id,number,warehouse_id,warehouse_code,warehouse_name,batch_managed,snapshot_date,baseline_json,baseline_movement_id,reason,created_by_user_id)
-        VALUES (?,?,?,?,?,?,?,?::jsonb,?,?,?) RETURNING id`).bind(companyId, `ST-${businessToday().replaceAll("-", "")}-${randomUUID().slice(0, 12).toUpperCase()}`, input.warehouseId, txt(w.code), txt(w.name), num(w.batch_managed), businessToday(), JSON.stringify(snapshot.items), snapshot.movementId, input.reason, actor.id).first<{ id: number }>();
+      if (options.quantitiesOnly && input.documentCustomValues !== undefined) stocktakeFault("documentCustomValues", "仓库岗位不能设置盘点单自定义字段", "permission_denied", 403);
+      const custom = input.documentCustomValues !== undefined
+        ? await protectDefinedCustomValues(tx, companyId, "inventory_document", input.documentCustomValues)
+        : "{}";
+      const created = await tx.prepare(`INSERT INTO inventory_stocktakes(company_id,number,warehouse_id,warehouse_code,warehouse_name,batch_managed,snapshot_date,baseline_json,baseline_movement_id,reason,created_by_user_id,document_custom_values)
+        VALUES (?,?,?,?,?,?,?,?::jsonb,?,?,?,?::jsonb) RETURNING id`).bind(companyId, `ST-${businessToday().replaceAll("-", "")}-${randomUUID().slice(0, 12).toUpperCase()}`, input.warehouseId, txt(w.code), txt(w.name), num(w.batch_managed), businessToday(), JSON.stringify(snapshot.items), snapshot.movementId, input.reason, actor.id, custom).first<{ id: number }>();
       id = num(created!.id);
       for (const [index, b] of snapshot.items.entries()) await tx.prepare(`INSERT INTO inventory_stocktake_lines(company_id,stocktake_id,line_number,product_id,product_code,product_name,unit,batch_number,baseline_balance_id,baseline_revision,book_quantity,reserved_quantity,average_cost)
         VALUES (?,?,?,?,?,?,?,?,?,?,?::numeric,?::numeric,?::numeric)`).bind(companyId, id, index + 1, b.productId, b.productCode, b.productName, b.unit, b.batchNumber, b.balanceId, b.revision, b.quantity, b.reserved, b.cost).run();

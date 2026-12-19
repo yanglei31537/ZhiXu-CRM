@@ -1,3 +1,4 @@
+import { jsonRecordForResponse } from "../../../lib/enterprise-api-security";
 import { ensureDatabase, jsonError, maskPhone } from "../../../db/runtime";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../lib/auth";
 import { createCustomerRecord } from "../../../lib/customer-create-service";
@@ -6,6 +7,7 @@ export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams;
     const query = params.get("q")?.trim() ?? "";
+    const includeFields = params.get("includeFields") === "1";
     const includeArchived = params.get("includeArchived") === "1";
     const companyId = Number(params.get("companyId"));
     if (!Number.isInteger(companyId) || companyId <= 0) return Response.json({ error: "请选择有效的公司" }, { status: 400 });
@@ -25,11 +27,13 @@ export async function GET(request: Request) {
         LEFT JOIN orders o ON o.customer_id=c.id AND o.company_id=c.company_id AND o.status!='cancelled'
         WHERE c.company_id=?${archiveFilter} GROUP BY c.id,g.id ORDER BY c.id DESC`).bind(companyId);
     const result = await statement.all();
-    return Response.json({ customers: result.results.map((row: Record<string, unknown>) => ({
+    const customers = await Promise.all(result.results.map(async ({ custom_values, ...row }) => ({
       ...row,
+      ...(includeFields ? {customValues: await jsonRecordForResponse(custom_values)} : {}),
       tax_number: String(row.tax_number ?? ""),
       contact_phone: maskPhone(String(row.contact_phone ?? "")),
-    })) });
+    })));
+    return Response.json({ customers }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return jsonError(error); }
 }
 

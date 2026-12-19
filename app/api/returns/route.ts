@@ -1,3 +1,4 @@
+import { mutateWithFields } from "../../../lib/business-fields";
 import { ensureDatabase, jsonError } from "../../../db/runtime";
 import { AuthError, requireCompanyPermission, requireMutationOrigin } from "../../../lib/auth";
 import { enumValue, noStore, plainObject, positiveInteger } from "../../../lib/enterprise-api-security";
@@ -40,7 +41,8 @@ export async function POST(request: Request) {
     await requireCompanyPermission(request, companyId, "records.correct");
     const sourceType = enumValue(payload.sourceType, ["sales_shipment", "purchase_receipt"] as const, "来源类型");
     await requireCompanyPermission(request, companyId, sourceType === "sales_shipment" ? "orders.read" : "suppliers.read");
-    const response = await postInventoryReturn(await ensureDatabase(), companyId, auth.user, payload, applyReturnCredit);
+    const response = await mutateWithFields(await ensureDatabase(),companyId,sourceType==="sales_shipment"?"sales_return":"purchase_return",payload,"returnDocument",
+      (tx,base)=>postInventoryReturn(tx,companyId,auth.user,base,applyReturnCredit));
     if (!auth.permissions.includes("finance.read")) {
       const document = "returnDocument" in response ? response.returnDocument : undefined;
       return noStore(Response.json({ ...response, financial: null, returnDocument: document && typeof document === "object" ? { ...document, financial: null } : document }));

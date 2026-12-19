@@ -58,7 +58,8 @@ function harness(override, custom = {}) {
     useEffect(effect, deps) { const index = cursor++, previous = slots[index]; if (!previous || !deps || deps.some((value, i) => value !== previous.deps?.[i])) pending.push(() => { previous?.cleanup?.(); slots[index] = { deps, cleanup: effect(), effect: true }; }); },
   };
   const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": dates, "../../lib/production-ui": money,
-    "./ConfigurableDataTable": { default: tableType }, "./GuardedModalLayer": { default: Symbol("portal"), notifyWorkspaceFormSaved(form) { form.cleaned = true; } },
+    "./InlineFieldSettings": { FieldSetupButton: Symbol("fieldSetup") },
+    "./ConfigurableDataTable": { default: tableType, displayFieldValue: value => String(value ?? "—") }, "./GuardedModalLayer": { default: Symbol("portal"), notifyWorkspaceFormSaved(form) { form.cleaned = true; } },
     "./ModalLayer": { notifyWorkspaceNavigation() { navigations.push("navigation"); } },
     "./CustomFieldValuesEditor": { default: customType, useCustomFieldDefinitions(_company, entity) { return { ready: true, fields: custom[entity] ?? [], loading: false, error: "", retry() {} }; }, customValuesFromForm(form, fields, prefix) { return Object.fromEntries(fields.map(f => [f.fieldKey, form.get(`${prefix}${f.fieldKey}`)])); } },
     "./InventoryStocktakesPage.module.css": { default: new Proxy({}, { get: (_, key) => String(key) }) },

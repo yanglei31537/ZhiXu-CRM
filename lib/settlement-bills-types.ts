@@ -5,13 +5,13 @@ export type SettlementBillAgingBucket = "not_due" | "overdue_1_30" | "overdue_31
 export type SettlementBillsFilters = {
   q: string; direction: "" | SettlementBillDirection; status: "" | SettlementBillStatus;
   customerId: number | null; supplierId: number | null;
-  sourceType: "" | "sales_order" | "purchase_receipt"; sourceId: number | null;
+  sourceType: "" | "sales_order" | "purchase_receipt" | "module_record"; sourceId: number | null;
   dateFrom: string; dateTo: string; agingBucket: "" | SettlementBillAgingBucket;
 };
 /** Deliberately no unbounded payments/credits arrays; use their separately paginated readers. */
 export type SettlementBillHeader = {
   id: number; billNumber: string; direction: SettlementBillDirection; currency: "CNY";
-  sourceType: "sales_order" | "purchase_receipt"; sourceId: number; sourceNumber: string;
+  sourceType: "sales_order" | "purchase_receipt" | "module_record"; sourceId: number; sourceNumber: string;
   sourceInventoryDocumentId: number | null; partyName: string;
   businessDate: string; dueDate: string | null; latestLedgerDate: string;
   amount: string; creditAmount: string; netAmount: string; paidAmount: string;

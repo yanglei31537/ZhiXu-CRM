@@ -1,6 +1,6 @@
 export type AccountLedgerRow = {
   id: number; businessDate: string; eventType: "payment" | "reversal" | "refund" | "refund_reversal";
-  billId: number; billNumber: string; direction: "receivable" | "payable"; sourceType: "sales_order" | "purchase_receipt";
+  billId: number; billNumber: string; direction: "receivable" | "payable"; sourceType: "sales_order" | "purchase_receipt" | "module_record";
   sourceId: number; sourceInventoryDocumentId: number | null; sourceNumber: string; partyName: string;
   amount: string; inflow: string; outflow: string; netMovement: string; recordedBalance: string;
   reversalOfId: number | null; reversed: boolean; reference: string; notes: string; reason: string; createdBy: string; createdAt: string;
@@ -37,7 +37,7 @@ export function checkedAccountLedger(value: unknown, expected: { accountId: numb
     const r = object(value);
     if (!positive(r.id) || !positive(r.billId) || !positive(r.sourceId) || (r.sourceInventoryDocumentId !== null && !positive(r.sourceInventoryDocumentId))
       || !["payment", "reversal", "refund", "refund_reversal"].includes(String(r.eventType)) || !["receivable", "payable"].includes(String(r.direction))
-      || !["sales_order", "purchase_receipt"].includes(String(r.sourceType)) || !["amount", "inflow", "outflow", "netMovement", "recordedBalance"].every(k => money(r[k]))
+      || !["sales_order", "purchase_receipt", "module_record"].includes(String(r.sourceType)) || !["amount", "inflow", "outflow", "netMovement", "recordedBalance"].every(k => money(r[k]))
       || !["businessDate", "billNumber", "sourceNumber", "partyName", "reference", "notes", "reason", "createdBy", "createdAt"].every(k => typeof r[k] === "string")
       || (r.reversalOfId !== null && !positive(r.reversalOfId)) || typeof r.reversed !== "boolean"
       || (previous && (String(previous.businessDate) > String(r.businessDate) || (previous.businessDate === r.businessDate && Number(previous.id) >= Number(r.id))))) fail();

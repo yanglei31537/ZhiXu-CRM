@@ -7,7 +7,7 @@ export type SettlementPaymentFilters = {
   eventType: "" | SettlementPaymentEventType;
   status: "" | "active" | "reversed";
   accountId: number | null; billId: number | null;
-  sourceType: "" | "sales_order" | "purchase_receipt"; sourceId: number | null;
+  sourceType: "" | "sales_order" | "purchase_receipt" | "module_record"; sourceId: number | null;
 };
 export type SettlementPaymentsQuery = {
   companyId: number; id: number | null; page: number; pageSize: number; filters: SettlementPaymentFilters;
@@ -16,7 +16,7 @@ export type SettlementPaymentRecord = {
   id: number; businessDate: string; eventType: SettlementPaymentEventType;
   cashDirection: "inflow" | "outflow"; status: "active" | "reversed";
   billId: number; billNumber: string; direction: "receivable" | "payable";
-  sourceType: "sales_order" | "purchase_receipt"; sourceId: number;
+  sourceType: "sales_order" | "purchase_receipt" | "module_record"; sourceId: number;
   sourceInventoryDocumentId: number | null; sourceNumber: string; partyName: string;
   accountId: number; accountCode: string; accountName: string; accountType: "cash" | "bank";
   accountStatus: string; currency: string;

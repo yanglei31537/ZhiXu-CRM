@@ -1,7 +1,7 @@
 import type { PostgresDatabase } from "../db/postgres-compat";
 import { AuthError } from "./auth";
 import { isStrictCalendarDate } from "./business-date";
-import { enumValue, optionalText } from "./enterprise-api-security";
+import { enumValue, jsonRecordForResponse, optionalText } from "./enterprise-api-security";
 import { INVENTORY_MOVEMENT_TYPES } from "./inventory-document-types";
 import type { InventoryLedgerListing, InventoryLedgerRow } from "./inventory-ledger-types";
 
@@ -33,7 +33,7 @@ export function parseInventoryLedgerQuery(params: URLSearchParams) {
 }
 
 /** The count and page share a read-only snapshot. Monetary/quantity values never pass through Number. */
-export async function getInventoryLedger(db: PostgresDatabase, companyId: number, params: URLSearchParams): Promise<InventoryLedgerListing> {
+export async function getInventoryLedger(db: PostgresDatabase, companyId: number, params: URLSearchParams, includeDocumentFields = false): Promise<InventoryLedgerListing> {
   const f = parseInventoryLedgerQuery(params), alias = f.mode === "balances" ? "b" : "m";
   const joins = f.mode === "balances"
     ? `FROM inventory_balances b JOIN warehouses w ON w.id=b.warehouse_id AND w.company_id=b.company_id JOIN products p ON p.id=b.product_id AND p.company_id=b.company_id`
@@ -53,7 +53,7 @@ export async function getInventoryLedger(db: PostgresDatabase, companyId: number
   const identity = `${alias}.id,${alias}.warehouse_id,w.code AS warehouse_code,w.name AS warehouse_name,${alias}.product_id,p.code AS product_code,p.name AS product_name,COALESCE(p.unit,'') AS unit,${alias}.batch_number`;
   const select = f.mode === "balances"
     ? `${identity},b.quantity_on_hand::text AS quantity,b.quantity_reserved::text AS reserved,(b.quantity_on_hand-b.quantity_reserved)::text AS available,b.average_cost::text AS average_cost,(b.quantity_on_hand*b.average_cost)::text AS stock_cost,b.revision,b.updated_at`
-    : `${identity},m.document_id,d.document_number,m.movement_type,m.business_date,m.quantity_delta::text AS quantity_delta,m.unit_cost::text AS unit_cost,(m.quantity_delta*m.unit_cost)::text AS cost_delta,u.display_name AS actor,m.created_at`;
+    : `${identity},m.document_id,d.document_number,${includeDocumentFields ? "d.custom_values," : ""}m.movement_type,m.business_date,m.quantity_delta::text AS quantity_delta,m.unit_cost::text AS unit_cost,(m.quantity_delta*m.unit_cost)::text AS cost_delta,u.display_name AS actor,m.created_at`;
   const order = f.mode === "balances" ? "w.code,p.code,b.batch_number,b.id" : "m.business_date DESC,m.id DESC";
   return db.transaction(async tx => {
     await tx.prepare("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").run();
@@ -62,11 +62,11 @@ export async function getInventoryLedger(db: PostgresDatabase, companyId: number
     const total = Number(count?.total ?? 0), totalPages = Math.max(1, Math.ceil(total / f.pageSize)), page = Math.min(f.page, totalPages);
     const result = await tx.prepare(`SELECT ${select} ${joins} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`).bind(...values, f.pageSize, (page - 1) * f.pageSize).all<Record<string, unknown>>();
     const warehouses = await tx.prepare("SELECT id,code,name,status FROM warehouses WHERE company_id=? ORDER BY code,id").bind(companyId).all<Record<string, unknown>>();
-    const rows: InventoryLedgerRow[] = result.results.map(r => ({
+    const rows: InventoryLedgerRow[] = await Promise.all(result.results.map(async r => ({
       id: Number(r.id), warehouseId: Number(r.warehouse_id), warehouseCode: String(r.warehouse_code), warehouseName: String(r.warehouse_name), productId: Number(r.product_id), productCode: String(r.product_code), productName: String(r.product_name), unit: String(r.unit), batchNumber: String(r.batch_number ?? ""),
       ...(f.mode === "balances" ? { quantity: String(r.quantity), quantityOnHand: String(r.quantity), quantityReserved: String(r.reserved), availableQuantity: String(r.available), averageCost: String(r.average_cost), stockCost: String(r.stock_cost), revision: Number(r.revision), updatedAt: String(r.updated_at) }
-        : { documentId: Number(r.document_id), documentNumber: String(r.document_number), movementType: String(r.movement_type), businessDate: String(r.business_date), quantityDelta: String(r.quantity_delta), unitCost: String(r.unit_cost), costDelta: String(r.cost_delta), actor: String(r.actor), createdAt: String(r.created_at) }),
-    }));
+        : { ...(includeDocumentFields ? { customValues: await jsonRecordForResponse(r.custom_values) } : {}), documentId: Number(r.document_id), documentNumber: String(r.document_number), movementType: String(r.movement_type), businessDate: String(r.business_date), quantityDelta: String(r.quantity_delta), unitCost: String(r.unit_cost), costDelta: String(r.cost_delta), actor: String(r.actor), createdAt: String(r.created_at) }),
+    })));
     return { mode: f.mode, rows, total, page, pageSize: f.pageSize, totalPages, warehouses: warehouses.results.map(w => ({ id: Number(w.id), code: String(w.code), name: String(w.name), status: String(w.status) })) };
   });
 }

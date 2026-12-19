@@ -232,10 +232,12 @@ button { cursor:pointer; }
   .navigation-shell.mobile-open{visibility:visible;transform:translateX(0);transition-delay:0s}
   .enterprise-shell .nav-overlay{position:fixed;inset:0;border:0;background:rgba(6,14,26,.5);z-index:25}
   .enterprise-shell .domain-rail{width:72px;flex-basis:72px}
-  .module-sidebar,.enterprise-shell.is-module-collapsed .module-sidebar{width:calc(100% - 72px);flex:1;opacity:1;visibility:visible;border-right:1px solid #e1e5eb;pointer-events:auto}
+  .module-sidebar,.enterprise-shell.is-module-collapsed .module-sidebar{width:calc(100% - 72px);flex:1;opacity:1;visibility:inherit;border-right:1px solid #e1e5eb;pointer-events:auto}
   .module-sidebar .mobile-close{width:30px;height:30px;border:0;border-radius:7px;display:grid;place-items:center;color:#6c7786;background:#eef1f5}
   .module-collapse{display:none}
-  .enterprise-shell .main-area,.enterprise-shell.is-module-collapsed .main-area{margin-left:0;width:100%}
+  .enterprise-shell .main-area,.enterprise-shell.is-module-collapsed .main-area{margin-left:0;width:100%;transition:none}
+  .enterprise-shell .navigation-shell.mobile-open{visibility:visible;transform:translateX(0)}
+  .enterprise-shell .topbar-left{flex-shrink:0}
   .enterprise-shell .menu-btn{display:grid}
   .enterprise-shell .module-toggle{display:none}
   .enterprise-shell .topbar{padding:0 14px}
@@ -392,3 +394,122 @@ button { cursor:pointer; }
 .table-toolbar[aria-label="订单商品明细分页"] input,.table-toolbar[aria-label="订单商品明细分页"] select{border:1px solid #d4e2f0;border-radius:4px;padding:5px 7px;background:#fff;color:#334155}
 
 .global-search-list>button[aria-selected="true"]{background:#eef5ff;box-shadow:inset 3px 0 #2862ba}.global-search-list>button[aria-selected="true"] .global-search-main strong{color:#124a9d}
+
+/* Keep field-definition toggles alongside their labels, independent of text inputs. */
+.form-grid .custom-definition-options {
+  grid-column:1/-1;
+  display:grid;
+  gap:10px;
+}
+.form-grid .custom-definition-options label {
+  width:fit-content;
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  gap:8px;
+  cursor:pointer;
+  font-size:13px;
+  line-height:1.5;
+  font-weight:600;
+}
+.form-grid .custom-definition-options input[type="checkbox"] {
+  flex:0 0 16px;
+  width:16px;
+  height:16px;
+  min-width:16px;
+  min-height:16px;
+  padding:0;
+  margin:0;
+  cursor:pointer;
+}
+.form-grid .custom-definition-options small {
+  display:block;
+  margin:2px 0 0 24px;
+  font-size:12px;
+  color:#595e62;
+  line-height:1.45;
+}
+
+/* A control can move to the next row; its caption must stay with its icon. */
+.company-choice-head > span.badge { width: auto; height: auto; min-height: 24px; padding: 4px 9px; font-size: 12px; }
+.company-choice-head > span:not(.badge) { flex: none; }
+.enterprise-shell .workbench-shortcut-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); }
+.enterprise-shell .workbench-shortcut-main :is(strong, small) { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+.enterprise-shell .workbench-domain, .workbench-shortcuts .workbench-shortcut-main { min-width: 0; }
+.enterprise-shell .top-icon .notification-count { top: 0; right: 0; }
+.search-box { min-width: 0; max-width: 100%; flex-wrap: nowrap; }
+.search-box > svg { flex: none; }
+.search-box > input { min-width: 0; flex: 1 1 0%; }
+.modal-card .button-row > input { min-width: 0; }
+.modal-card .button-row > input + button { flex-shrink: 0; white-space: nowrap; }
+.table-toolbar, .table-toolbar > .button-row, .order-item-editor-heading { flex-wrap: wrap; gap: 8px; min-width: 0; }
+.table-toolbar > .button-row { max-width: 100%; }
+.table-toolbar > .search-box { flex: 1 1 218px; max-width: min(100%, 400px); }
+.table-toolbar > .button-row > :is(button,select,label),
+.table-toolbar > button, .table-toolbar[aria-label="订单分页"] > span {
+  flex: none;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.table-toolbar > .button-row > label { display: inline-flex; align-items: center; gap: 5px; }
+.table-toolbar > .button-row > label > input { min-width: 0; }
+.table-toolbar > .button-row > label > :is(input[type="date"],input[type="number"]) {
+  min-height: 33px; border: 1px solid #dfe4ea; background: white; padding: 4px 6px;
+}
+.table-toolbar[aria-label="订单分页"] { margin-top: 12px; }
+.order-item-editor, .order-item-editor .table-toolbar > *, .form-grid > *, .modal-card > form { min-width: 0; }
+.form-grid > label > :is(input,textarea,select) { min-width: 0; max-width: 100%; }
+.modal-layer { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0,1fr); }
+.modal-layer > .modal-card { min-width: 0; max-width: 100%; }
+.modal-card .panel-title { min-width: 0; }
+.modal-card .panel-title > :is(h2,div) { min-width: 0; overflow-wrap: anywhere; }
+.modal-card .panel-title > .icon-only { flex-shrink: 0; }
+@media (min-width: 701px) {
+  .form-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 700px) {
+  .customer-workspace .customer-workspace-pane { overflow: auto; min-height: 0; padding: 12px 14px; }
+  .table-toolbar > .search-box { max-width: 100%; }
+  .table-toolbar > .button-row { width: 100%; }
+  .table-toolbar > .button-row > label:has(input[type="date"]) { flex: 1 0 auto; }
+  .table-toolbar > .button-row > label input[type="date"] { flex: 1; }
+  .modal-card :is(.order-item-editor-heading,.order-owner-strip) { overflow-wrap: anywhere; }
+}
+@media (max-height: 600px) {
+  .enterprise-shell .domain-rail nav { scrollbar-width: thin; scrollbar-gutter: stable; }
+  .enterprise-shell .domain-rail nav::-webkit-scrollbar { display: block; width: 5px; }
+  .enterprise-shell .domain-rail nav button { flex-shrink: 0; min-height: 50px; }
+  .enterprise-shell .module-nav { padding-block: 6px; }
+  .native-business-body { padding-block: 10px 18px; }
+  .native-business-body > .page-stack { gap: 12px; }
+  .native-business-body .section-heading { align-items: center; padding: 0; }
+  .native-business-body .section-heading h1 { font-size: 21px; margin: 3px 0; line-height: 1.35; }
+  .modal-layer { padding: 8px; }
+  .modal-layer > .modal-card { max-height: calc(100dvh - 16px); }
+  .modal-card .panel-title { margin-bottom: 10px; }
+  .modal-card.customer-workspace, .modal-card.data-migration-modal { overflow: auto; }
+  .customer-workspace > :is(.customer-workspace-pane,.customer-entity-layout,.customer-org-layout),
+  .data-migration-modal > :not(.modal-backdrop) { flex-shrink: 0; }
+  .customer-workspace > .customer-workspace-pane { overflow: visible; }
+  .customer-workspace .detail-summary > span { padding-block: 7px; }
+  .customer-workspace-head { padding-block: 10px; }
+  .customer-workspace .customer-workspace-tabs { min-height: 37px; }
+  .customer-workspace .customer-workspace-tabs button { height: 36px; }
+}
+@media (max-height: 600px) and (max-width: 700px) {
+  .customer-workspace > .detail-summary.four { grid-template-columns: repeat(4,minmax(0,1fr)); }
+  .customer-workspace > .detail-summary > span { min-width: 0; padding: 6px; overflow-wrap: anywhere; }
+}
+@media (max-width: 560px) {
+  .table-toolbar > .search-box { flex: none; width: 100%; }
+  .table-toolbar > .button-row > :is(label, button) { max-width: 100%; }
+}
+
+/* The invoice editor is a div, not a label. Give every line the full usable form width. */
+.form-grid > .invoice-items-editor.wide,
+.form-grid > .invoice-profile.wide { grid-column: 1 / -1; min-width: 0; }
+.invoice-items-head { flex-wrap: wrap; gap: 8px; }
+.invoice-items-head > div { min-width: 0; flex: 1 1 auto; }
+.invoice-items-head > button { flex-shrink: 0; white-space: nowrap; }
+.invoice-item-row > label { min-width: 0; }
+.invoice-items-total { flex-wrap: wrap; }

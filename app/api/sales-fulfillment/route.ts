@@ -1,3 +1,4 @@
+import { mutateWithFields } from "../../../lib/business-fields";
 import { ensureDatabase, jsonError } from "../../../db/runtime";
 import { requireCompanyPermission, requireMutationOrigin } from "../../../lib/auth";
 import { enumValue, noStore, plainObject, positiveInteger } from "../../../lib/enterprise-api-security";
@@ -33,7 +34,8 @@ export async function POST(request: Request) {
       await requireCompanyPermission(request, companyId, "inventory.write");
       await requireCompanyPermission(request, companyId, "inventory.approve");
     }
-    return noStore(Response.json(await mutateSalesFulfillment(await ensureDatabase(), companyId, auth.user, payload)));
+    return noStore(Response.json(await mutateWithFields(await ensureDatabase(),companyId,action==="ship"?"shipment":action==="reserve_stock"?"reservation":null,payload,action==="ship"?"shipment":"reservations",
+      (tx,base)=>mutateSalesFulfillment(tx,companyId,auth.user,base))));
   } catch (error) {
     if ((error as { code?: string }).code === "23505") return Response.json({ error: "单据或请求标识重复，请刷新后重试", code: "shipment_duplicate" }, { status: 409 });
     return jsonError(error);

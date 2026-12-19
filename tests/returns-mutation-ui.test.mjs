@@ -37,7 +37,12 @@ function harness(props = {}, override) {
     useEffect(effect, deps) { const index = cursor++, previous = slots[index]; if (!previous || !same(previous.deps, deps)) effects.push(() => { previous?.cleanup?.(); slots[index] = { deps, effect: true, cleanup: effect() }; }); },
     useCallback(callback, deps) { const index = cursor++; if (!slots[index] || !same(slots[index].deps, deps)) slots[index] = { deps, callback }; return slots[index].callback; },
   };
-  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": dates,
+  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons,
+    "./BusinessFields": {
+      BusinessFields: Symbol("business-fields"), BusinessValues: Symbol("business-values"),
+      businessFieldPayload: form => form?.businessFields ? { businessFields: form.businessFields } : {},
+    },
+    "../../lib/business-date": dates,
     "./OperationsExportButton": { default: Symbol("export") }, "./ConfigurableDataTable": { default: Symbol("table") }, "./ModalLayer": { default: Symbol("portal"), notifyWorkspaceFormSaved(form) { form.saved = (form.saved ?? 0) + 1; } },
     "./useDialogDismissGuard": { useDialogDismissGuard: () => ({ captureProps: {}, requestClose() {}, markClean() {} }) },
     "./PurchasingPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) }, "./ReturnsPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) },
@@ -61,6 +66,24 @@ async function prepare(h, sourceType = "sales_shipment") {
   change(find(tree, "input", props => props["aria-label"] === "21行实际退货数量"), "2"); change(find(tree, "textarea"), "验收部分退货"); change(find(tree, "input", props => props.type === "date"), "2026-01-05");
   find(tree, "input", props => props.type === "checkbox").props.onChange({ target: { checked: true } }); return h.draw();
 }
+
+test("sales and purchase return forms submit their own company-scoped custom fields", async () => {
+  for (const [sourceType, entity] of [["sales_shipment", "sales_return"], ["purchase_receipt", "purchase_return"]]) {
+    const source = { ...sourceRecord, sourceType };
+    const excluded = sourceType === "sales_shipment" ? "suppliers.read" : "orders.read";
+    const h = harness({ permissions: permissions.filter(permission => permission !== excluded) }, (url, init) =>
+      init?.method === "POST" ? undefined : ok(url.includes("sourceId=") ? { source } : { ...listing, sources: [source] }));
+    const tree = await prepare(h, sourceType), submitted = event();
+    const fields = nodes(form(tree)).find(node => node.type?.description === "business-fields");
+    assert.equal(fields?.props.entityType, entity);
+    assert.equal(fields?.props.companyId, 5);
+    submitted.currentTarget.businessFields = { inspection_note: "核对批次", damage_count: 0 };
+    await form(tree).props.onSubmit(submitted);
+    assert.equal(posts(h).length, 1);
+    assert.equal(posts(h)[0].body.sourceType, sourceType);
+    assert.deepEqual(posts(h)[0].body.businessFields, submitted.currentTarget.businessFields);
+  }
+});
 
 test("real return submit locks synchronous duplicates and cleans only confirmed posted facts", async () => {
   let resolve, changed = 0; const h = harness({ onChanged: async () => { changed++; } }, (_url, init) => init?.method === "POST" ? new Promise(done => { resolve = done; }) : undefined);

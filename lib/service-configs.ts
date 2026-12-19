@@ -1,9 +1,10 @@
 import { maskSecret } from "./secrets";
+import { AuthError } from "./auth";
 import { getRuntimeEnv } from "../db/runtime";
 import { lookup } from "node:dns/promises";
 
-export const serviceProviders = new Set(["openai", "alibaba_bailian", "volcengine_ark", "custom"]);
-export const serviceProtocols = new Set(["multipart_json", "openai_compatible"]);
+import { isBlockedNetworkHost, isLoopbackHost, normalizeHostname, parseIpv4, serviceProviders, serviceProtocols } from "./service-config-input";
+export { serviceProviders, serviceProtocols };
 
 export type ServiceConfigValues = {
   name: string;
@@ -21,7 +22,7 @@ type ServiceUrlValidation = { ok: true; normalizedUrl: string } | { ok: false; e
 type ParseResult = { value: ServiceConfigValues; error?: never } | { value?: never; error: string };
 
 export function parseServiceConfigPayload(payload: Record<string, unknown>, current?: Record<string, unknown>): ParseResult {
-  if (payload.serviceType !== undefined && String(payload.serviceType) !== "vision_ai") return { error: "当前仅支持智能采集视觉服务" };
+  if (payload.serviceType !== undefined && String(payload.serviceType) !== "vision_ai") return { error: "AI 服务类型无效" };
 
   const name = field(payload, "name", current?.name, "").trim();
   const provider = field(payload, "provider", current?.provider, "custom").trim();
@@ -100,7 +101,7 @@ export function validateServiceUrlSecurity(value: string): ServiceUrlValidation 
   if (!value || value.length > 2048) return { ok: false, error: "服务地址不能为空且不能超过 2048 个字符" };
   try {
     const url = new URL(value);
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    if (!/^https?:\/\//i.test(value) || /[\\\s?#]/.test(value) || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
       return { ok: false, error: "服务地址必须是 HTTP 或 HTTPS 地址，且不能包含账号、查询参数或片段" };
     }
     const hostname = normalizeHostname(url.hostname);
@@ -140,8 +141,11 @@ export async function validateResolvedServiceUrlSecurity(value: string): Promise
 
 export function serviceConfigError(error: unknown, fallback = "服务配置处理失败") {
   const requestId = crypto.randomUUID();
-  const errorName = error instanceof Error ? error.name : "UnknownError";
-  console.error(`[service-config:${requestId}] ${errorName}`);
+  if (error instanceof AuthError && error.status >= 400 && error.status < 500) {
+    return Response.json({ error: error.message, code: error.code, requestId }, { status: error.status });
+  }
+  // Database and credential-provider exceptions may contain configuration values.
+  console.error(`[service-config:${requestId}] ${fallback}`);
   return Response.json({ error: fallback, requestId }, { status: 500 });
 }
 
@@ -170,52 +174,6 @@ function normalizeAllowedHost(value: string) {
     return "";
   }
   return normalizeHostname(entry);
-}
-
-function normalizeHostname(value: string) {
-  return value.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-}
-
-function isLoopbackHost(hostname: string) {
-  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname === "::1") return true;
-  const ipv4 = parseIpv4(hostname);
-  return Boolean(ipv4 && ipv4[0] === 127);
-}
-
-function isBlockedNetworkHost(hostname: string) {
-  if (isLoopbackHost(hostname)) return true;
-  if (["metadata", "metadata.google.internal", "metadata.azure.internal", "instance-data"].includes(hostname)) return true;
-  if ((!hostname.includes(".") && !hostname.includes(":")) || /\.(?:local|internal|lan|home|corp)$/.test(hostname)) return true;
-
-  const ipv4 = parseIpv4(hostname);
-  if (ipv4) {
-    const [a, b] = ipv4;
-    return a === 0
-      || a === 10
-      || a === 127
-      || (a === 100 && b >= 64 && b <= 127)
-      || (a === 169 && b === 254)
-      || (a === 172 && b >= 16 && b <= 31)
-      || (a === 192 && b === 168)
-      || (a === 198 && (b === 18 || b === 19))
-      || a >= 224
-      || hostname === "100.100.100.200";
-  }
-
-  const ipv6 = hostname.toLowerCase();
-  if (ipv6.includes(":")) {
-    if (ipv6 === "::" || ipv6 === "::1" || ipv6.startsWith("fc") || ipv6.startsWith("fd") || ipv6.startsWith("::ffff:") || /^fe[89ab]/.test(ipv6)) return true;
-    const mapped = ipv6.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/)?.[1];
-    if (mapped) return isBlockedNetworkHost(mapped);
-    if (ipv6 === "fd00:ec2::254") return true;
-  }
-  return false;
-}
-
-function parseIpv4(hostname: string) {
-  if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) return null;
-  const octets = hostname.split(".").map(Number);
-  return octets.every(value => value >= 0 && value <= 255) ? octets : null;
 }
 
 function field(payload: Record<string, unknown>, key: string, current: unknown, fallback: string) {

@@ -240,7 +240,7 @@ export async function PATCH(request: Request) {
   try {
     requireMutationOrigin(request);
     const payload = plainObject(await request.json());
-    assertOnlyKeys(payload, ["companyId", "entity", "id", "revision", "code", "name", "parentId", "status", "reason"]);
+    assertOnlyKeys(payload, ["companyId", "entity", "id", "revision", "code", "name", "parentId", "status", "reason", "customValues"]);
     if (payload.entity !== "department") throw new AuthError("此接口仅修改部门资料", 400, "invalid_entity");
     const companyId = positiveInteger(payload.companyId, "公司");
     const id = positiveInteger(payload.id, "部门");
@@ -272,13 +272,18 @@ export async function PATCH(request: Request) {
         const employee = await transaction.prepare("SELECT id FROM employees WHERE company_id=? AND department_id=? AND employment_status!='terminated' LIMIT 1").bind(companyId, id).first();
         if (employee) throw new AuthError("部门仍有在职或离职交接员工，请先调整员工部门或完成离职", 409, "department_has_employees");
       }
-      const updated = await transaction.prepare(`UPDATE company_departments SET code=?,name=?,parent_id=?,status=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
-        WHERE id=? AND company_id=? AND revision=? RETURNING revision`).bind(code, name, parentId, status, id, companyId, revision).first<{ revision: number }>();
+      // Omitted custom fields leave the original ciphertext untouched, including archived values.
+      const changes = Object.hasOwn(payload, "customValues")
+        ? [await protectDefinedCustomValues(transaction, companyId, "company_department", payload.customValues, await jsonRecordForResponse(before.custom_values))]
+        : [];
+      const updated = await transaction.prepare(`UPDATE company_departments SET code=?,name=?,parent_id=?,status=?,${changes.length ? "custom_values=?::jsonb," : ""}revision=revision+1,updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND company_id=? AND revision=? RETURNING revision`).bind(code, name, parentId, status, ...changes, id, companyId, revision).first<{ revision: number }>();
       if (!updated) throw new AuthError("部门版本冲突，请刷新后重试", 409, "revision_conflict");
       await transaction.prepare(`INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,'company_department',?,?)`)
         .bind(companyId, auth.user.id, auth.user.displayName, status === "archived" ? "archive" : before.status === "archived" ? "restore" : "update", String(id), safeAuditJson({
           reason, before: { code: before.code, name: before.name, parentId: before.parent_id, status: before.status }, after: { code, name, parentId, status },
-          previousRevision: revision, nextRevision: Number(updated.revision), customValuesPreserved: true,
+          previousRevision: revision, nextRevision: Number(updated.revision), customValuesPreserved: !changes.length,
+          customFieldKeys: changes.length ? Object.keys(plainObject(payload.customValues)) : [],
         })).run();
       return { ok: true, id, revision: Number(updated.revision) };
     });

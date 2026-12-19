@@ -10,7 +10,7 @@ test("model adapter supports chat and Responses without exposing keys or busines
   try {
     const encrypted = await encryptSecret("test-only-provider-key");
     for (const provider of ["custom", "openai"]) {
-      const config = { protocol: "openai_compatible", provider, base_url: "http://127.0.0.1:3148/v1", model: "fixture-model", api_key_encrypted: encrypted, timeout_seconds: 60 };
+      const config = { company_id: 1, id: 2, name: "fixture", protocol: "openai_compatible", provider, base_url: "http://127.0.0.1:3148/v1", model: "fixture-model", api_key_encrypted: encrypted, timeout_seconds: 60 };
       const db = { prepare: () => ({ bind: () => ({ first: async () => config }) }) };
       globalThis.fetch = async (url, init) => {
         assert.ok(url.endsWith(provider === "openai" ? "/responses" : "/chat/completions"));
@@ -26,7 +26,7 @@ test("model adapter supports chat and Responses without exposing keys or busines
       const value = await understandAiInput(db, 1, ["inventory.read", "products.read"], { text: "查 A102 库存", module: "inventory", capability: null, pending: null, history: [] });
       assert.deepEqual(value, { capability: "inventory.search", query: "A102" });
     }
-    const db = { prepare: () => ({ bind: () => ({ first: async () => ({ protocol: "openai_compatible", provider: "custom", base_url: "http://127.0.0.1:3148/v1", model: "fixture", api_key_encrypted: encrypted }) }) }) };
+    const db = { prepare: () => ({ bind: () => ({ first: async () => ({ company_id: 1, id: 2, name: "fixture", protocol: "openai_compatible", provider: "custom", base_url: "http://127.0.0.1:3148/v1", model: "fixture", api_key_encrypted: encrypted }) }) }) };
     const input = { text: "查库存", module: "inventory", capability: null, pending: null, history: [] };
     for (const response of [new Response("redirect", { status: 302, headers: { Location: "https://evil.example" } }), new Response("x".repeat(129 * 1024)), Response.json({ choices: [] })]) {
       globalThis.fetch = async () => response;

@@ -1,7 +1,7 @@
 import type { PostgresDatabase } from "../db/postgres-compat";
 import { AuthError } from "./auth";
 import { isStrictCalendarDate } from "./business-date";
-import { enumValue, optionalText, positiveInteger } from "./enterprise-api-security";
+import { enumValue, jsonRecordForResponse, optionalText, positiveInteger } from "./enterprise-api-security";
 import { INVENTORY_DOCUMENT_TYPES } from "./inventory-document-types";
 import { canOpenInventorySource, type InventorySourceLink } from "./inventory-source-navigation";
 
@@ -19,7 +19,7 @@ const header = `SELECT d.*,w.name AS warehouse_name,tw.name AS target_warehouse_
   (SELECT COALESCE(SUM(l.quantity*l.unit_cost),0)::text FROM inventory_document_lines l WHERE l.document_id=d.id AND l.company_id=d.company_id) AS line_cost,
   (SELECT COALESCE(SUM(m.quantity_delta),0)::text FROM inventory_movements m WHERE m.document_id=d.id AND m.company_id=d.company_id) AS net_quantity,
   (SELECT COALESCE(SUM(m.quantity_delta*m.unit_cost),0)::text FROM inventory_movements m WHERE m.document_id=d.id AND m.company_id=d.company_id) AS net_cost ${joins}`;
-function mapDocument(r: Row) { return { id: Number(r.id), documentNumber: String(r.document_number), documentType: String(r.document_type), businessDate: String(r.business_date), status: String(r.status),
+async function mapDocument(r: Row) { return { id: Number(r.id), customValues: await jsonRecordForResponse(r.custom_values), documentNumber: String(r.document_number), documentType: String(r.document_type), businessDate: String(r.business_date), status: String(r.status),
   warehouseId: Number(r.warehouse_id), warehouseName: String(r.warehouse_name), targetWarehouseId: r.target_warehouse_id ? Number(r.target_warehouse_id) : null, targetWarehouseName: r.target_warehouse_name ? String(r.target_warehouse_name) : null,
   reason: String(r.reason ?? ""), referenceEntityType: r.reference_entity_type ? String(r.reference_entity_type) : null, referenceEntityId: r.reference_entity_id ? String(r.reference_entity_id) : null,
   createdBy: String(r.created_by), createdByUserId: Number(r.created_by_user_id), createdAt: String(r.created_at), approvedBy: r.approved_by ? String(r.approved_by) : null,
@@ -50,7 +50,7 @@ export async function getInventoryDocuments(db: Db, companyId: number, params: U
     const count = await tx.prepare(`SELECT COUNT(*)::integer AS total ${joins} WHERE ${where}`).bind(...values).first<{ total: number }>();
     const rows = await tx.prepare(`${header} WHERE ${where} ORDER BY d.business_date DESC,d.id DESC LIMIT ? OFFSET ?`).bind(...values, pageSize, (page - 1) * pageSize).all<Row>();
     const warehouses = (await tx.prepare("SELECT id,code,name,status FROM warehouses WHERE company_id=? ORDER BY code,id").bind(companyId).all<Row>()).results;
-    return { documents: rows.results.map(mapDocument), total: Number(count?.total ?? 0), page, pageSize, options: { warehouses } };
+    return { documents: await Promise.all(rows.results.map(mapDocument)), total: Number(count?.total ?? 0), page, pageSize, options: { warehouses } };
   });
 }
 export async function getInventoryDocument(db: Db, companyId: number, id: number, permissions?: readonly string[]) {
@@ -59,7 +59,7 @@ export async function getInventoryDocument(db: Db, companyId: number, id: number
   const sourceLinks = await resolveInventoryDocumentSources(db, companyId, id, permissions);
   const materialReturnsReady = await hasProductionMaterialReturns(db);
   // Prefer immutable business snapshots; reversal lines inherit the original movement's line.
-  const lines = (await db.prepare(`SELECT l.id,l.line_number,l.product_id,l.quantity::text AS quantity,l.unit_cost::text AS unit_cost,
+  const lines = (await db.prepare(`SELECT l.id,l.line_number,l.product_id,l.custom_values,l.quantity::text AS quantity,l.unit_cost::text AS unit_cost,
     (l.quantity*l.unit_cost)::text AS cost_amount,COALESCE(l.batch_number,'') AS batch_number,
     COALESCE(${materialReturnsReady ? "mr.product_code," : ""}st.product_code,op.product_code,t.product_code,rl.product_code,pl.product_code,oi.product_code,wl.product_code,wo.product_code,p.code) AS product_code,
     COALESCE(${materialReturnsReady ? "mr.product_name," : ""}st.product_name,op.product_name,t.product_name,rl.product_name,pl.product_name,oi.product_name,wl.product_name,wo.product_name,p.name) AS product_name,
@@ -101,7 +101,7 @@ export async function getInventoryDocument(db: Db, companyId: number, id: number
     UNION SELECT r.inventory_document_id,'production_material_return' FROM production_material_returns r WHERE r.company_id=? AND r.source_inventory_document_id=?` : ""}
     ) SELECT d.id,d.document_number,d.document_type,d.business_date,d.status,linked.relation FROM linked JOIN inventory_documents d ON d.id=linked.id AND d.company_id=? ORDER BY d.business_date,d.id,linked.relation`)
     .bind(companyId, id, companyId, id, companyId, id, companyId, id, companyId, id, companyId, id, ...(materialReturnsReady ? [companyId, id, companyId, id] : []), companyId).all<Row>()).results;
-  return { ...mapDocument(r), sourceLinks, lines: lines.map(l => ({ id: Number(l.id), lineNumber: Number(l.line_number), productId: Number(l.product_id), productCode: String(l.product_code), productName: String(l.product_name), unit: String(l.unit), identitySource: String(l.identity_source), quantity: String(l.quantity), unitCost: String(l.unit_cost), costAmount: String(l.cost_amount), batchNumber: String(l.batch_number) })),
+  return { ...await mapDocument(r), sourceLinks, lines: await Promise.all(lines.map(async l => ({ id: Number(l.id), customValues: await jsonRecordForResponse(l.custom_values), lineNumber: Number(l.line_number), productId: Number(l.product_id), productCode: String(l.product_code), productName: String(l.product_name), unit: String(l.unit), identitySource: String(l.identity_source), quantity: String(l.quantity), unitCost: String(l.unit_cost), costAmount: String(l.cost_amount), batchNumber: String(l.batch_number) }))),
     movements: movements.map(m => ({ id: Number(m.id), documentLineId: Number(m.document_line_id), productId: Number(m.product_id), warehouseId: Number(m.warehouse_id), warehouseName: String(m.warehouse_name), movementType: String(m.movement_type), businessDate: String(m.business_date), quantityDelta: String(m.quantity_delta), unitCost: String(m.unit_cost), costDelta: String(m.cost_delta), batchNumber: String(m.batch_number), createdBy: String(m.created_by), createdByUserId: Number(m.created_by_user_id), createdAt: String(m.created_at),
       reversalOf: m.reversal_of_id ? { movementId: Number(m.reversal_of_id), documentId: Number(m.original_document_id), documentNumber: String(m.original_document_number) } : null,
       reversedBy: m.reversed_by_movement_id ? { movementId: Number(m.reversed_by_movement_id), documentId: Number(m.reversal_document_id), documentNumber: String(m.reversal_document_number) } : null })),

@@ -470,6 +470,62 @@
       "when": 1794204462971,
       "tag": "0066_customer_inbox",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1794204462972,
+      "tag": "0067_account_avatars",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1794204462973,
+      "tag": "0068_ai_service_routes",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1794204462974,
+      "tag": "0069_sales_field_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1794204462975,
+      "tag": "0070_custom_modules",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1794204462976,
+      "tag": "0071_custom_module_bills",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1794204462977,
+      "tag": "0072_quotation_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1794204462978,
+      "tag": "0073_crm_fields",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1794204462979,
+      "tag": "0074_scoped_business_fields",
+      "breakpoints": true
     }
   ]
 }

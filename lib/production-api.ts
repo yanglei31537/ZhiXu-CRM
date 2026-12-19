@@ -1,3 +1,4 @@
+import { mutateWithFields } from "./business-fields";
 import { ensureDatabase, jsonError } from "../db/runtime";
 import { AuthError, requireCompanyPermission, requireMutationOrigin } from "./auth";
 import { enumValue, noStore, plainObject, positiveInteger } from "./enterprise-api-security";
@@ -31,6 +32,10 @@ export async function POST(request: Request) {
     else await requireCompanyPermission(request, companyId, "inventory.write");
     if (["approve", "issue", "complete", "return_all_and_close"].includes(action)) await requireCompanyPermission(request, companyId, "inventory.approve");
     if (["cancel", "return_all_and_close"].includes(action)) await requireCompanyPermission(request, companyId, "records.correct");
-    return noStore(Response.json(await mutateProduction(await ensureDatabase(), companyId, auth.user, payload)));
+    const entity = ["create_bom", "revise_bom", "copy_bom"].includes(action) ? "production_bom"
+      : ["create_work_order", "copy_work_order", "update_work_order_draft"].includes(action) ? "production_work" : null;
+    const result = await mutateWithFields(await ensureDatabase(), companyId, entity, payload, entity === "production_bom" ? "bom" : "workOrder",
+      (tx, base) => mutateProduction(tx, companyId, auth.user, base), action === "update_work_order_draft");
+    return noStore(Response.json(result));
   } catch (error) { return jsonError(error); }
 }

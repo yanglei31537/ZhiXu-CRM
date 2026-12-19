@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
 import DesktopChrome from "./components/DesktopChrome";
+import "./zhixu-theme.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const requestHeaders = await headers();

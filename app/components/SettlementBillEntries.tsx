@@ -32,7 +32,7 @@ function Entries({ companyId, billId, revision, direction, permissions, canRever
       { key: "amount", label: "分配到本账单金额", defaultWidth: 190, render: row => accountLedgerMoney(row.amount) },
       { key: "reason", label: "原因", defaultWidth: 230, render: row => row.reason },
     ]} />}<FinancePager key={`credit:${creditPage}:${creditSize}`} page={creditPage} pageSize={creditSize} total={credits.data?.total ?? 0} loading={credits.loading} onPage={setCreditPage} onSize={size => { setCreditSize(size); setCreditPage(1); }} /></section>
-    <section><h3>收付款、退款与冲销记录 · {payments.data?.total ?? "—"} 笔</h3>{payments.error ? <p role="alert">{payments.error}<button onClick={() => setRetry(value => value + 1)}>重试</button></p> : <ConfigurableDataTable<SettlementPaymentRecord> tableId="settlements.bill-payments" tableLabel="账单收付款登记" rows={payments.data?.rows ?? []} rowKey="id" loading={payments.loading} empty="尚无收付款登记" columns={[
+    <section><h3>收付款、退款与冲销记录 · {payments.data?.total ?? "—"} 笔</h3>{payments.error ? <p role="alert">{payments.error}<button onClick={() => setRetry(value => value + 1)}>重试</button></p> : <ConfigurableDataTable<SettlementPaymentRecord> tableId="settlements.bill-payments" customEntityType="settlement_payment" tableLabel="账单收付款登记" rows={payments.data?.rows ?? []} rowKey="id" loading={payments.loading} empty="尚无收付款登记" columns={[
       { key: "id", label: "记录编号", defaultWidth: 120, requiredVisible: true, render: row => `#${row.id}` },
       { key: "date", label: "业务日期", defaultWidth: 130, render: row => row.businessDate },
       { key: "type", label: "类型", defaultWidth: 140, render: row => accountLedgerEventLabel(row) },

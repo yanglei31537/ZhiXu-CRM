@@ -3,6 +3,7 @@ import {
   boolean,
   bigint,
   check,
+  customType,
   date,
   doublePrecision,
   foreignKey,
@@ -111,6 +112,15 @@ export const users = pgTable("users", {
   check("users_global_role_check", sql`${table.globalRole} IN ('user','platform_admin')`),
 ]);
 
+const jpegBytes = customType<{ data: Buffer }>({ dataType: () => "bytea" });
+export const accountAvatars = pgTable("account_avatars", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  jpeg: jpegBytes("jpeg").notNull(),
+  updatedAt: updatedAt(),
+}, table => [
+  check("account_avatars_size_check", sql`octet_length(${table.jpeg}) BETWEEN 1 AND 262144`),
+]);
+
 export const companyMembers = pgTable("company_members", {
   id: serial("id").primaryKey(),
   companyId: integer("company_id").notNull().references(() => companies.id),
@@ -180,12 +190,33 @@ export const serviceConfigs = pgTable("service_configs", {
   updatedAt: updatedAt(),
 }, (table) => [
   index("service_configs_company_type_idx").on(table.companyId, table.serviceType),
-  uniqueIndex("service_configs_one_enabled_type_uidx").on(table.companyId, table.serviceType).where(sql`${table.enabled} = 1`),
+  uniqueIndex("service_configs_company_identity_uidx").on(table.companyId, table.id),
   check("service_configs_type_check", sql`${table.serviceType} IN ('vision_ai')`),
   check("service_configs_provider_check", sql`${table.provider} IN ('openai','alibaba_bailian','volcengine_ark','custom')`),
   check("service_configs_protocol_check", sql`${table.protocol} IN ('multipart_json','openai_compatible')`),
   check("service_configs_enabled_check", sql`${table.enabled} IN (0, 1)`),
 ]);
+
+export const aiServiceRoutes = pgTable("ai_service_routes", {
+  companyId: integer("company_id").primaryKey().references(() => companies.id),
+  defaultId: integer("default_id"),
+  intakeId: integer("intake_id"),
+  assistantId: integer("assistant_id"),
+  revision: integer("revision").notNull().default(1),
+  updatedAt: updatedAt(),
+}, (table) => [
+  foreignKey({ name: "ai_routes_default_fk", columns: [table.companyId, table.defaultId], foreignColumns: [serviceConfigs.companyId, serviceConfigs.id] }),
+  foreignKey({ name: "ai_routes_intake_fk", columns: [table.companyId, table.intakeId], foreignColumns: [serviceConfigs.companyId, serviceConfigs.id] }),
+  foreignKey({ name: "ai_routes_assistant_fk", columns: [table.companyId, table.assistantId], foreignColumns: [serviceConfigs.companyId, serviceConfigs.id] }),
+]);
+
+export const businessFieldValues = pgTable("business_field_values", {
+  companyId: integer("company_id").notNull().references(() => companies.id),
+  entityType: text("entity_type").notNull(),
+  recordId: text("record_id").notNull(),
+  valuesJson: jsonb("values_json").notNull(),
+  updatedAt: updatedAt(),
+}, t => [primaryKey({columns:[t.companyId,t.entityType,t.recordId]})]);
 
 export const customFieldDefinitions = pgTable("custom_field_definitions", {
   id: serial("id").primaryKey(),
@@ -208,7 +239,7 @@ export const customFieldDefinitions = pgTable("custom_field_definitions", {
   uniqueIndex("custom_field_definitions_identity_company_uidx").on(table.id, table.companyId),
   uniqueIndex("custom_field_definitions_company_entity_key_uidx").on(table.companyId, table.entityType, table.fieldKey),
   index("custom_field_definitions_company_entity_status_idx").on(table.companyId, table.entityType, table.status),
-  check("custom_field_definitions_entity_type_check", sql`${table.entityType} IN ('customer_group','customer','customer_org_unit','order','order_item','product_category','product_brand','supplier','product','company_department','employee','warehouse','inventory_document','inventory_document_line','warehouse_location')`),
+  check("custom_field_definitions_entity_type_check", sql`${table.entityType} IN ('customer_group','customer','customer_org_unit','order','order_item','product_category','product_brand','supplier','product','company_department','employee','warehouse','inventory_document','inventory_document_line','warehouse_location','quotation','quotation_item','contact','opportunity','activity','purchase_order','purchase_receipt','production_bom','production_work','transfer','opening','cash_account','settlement_bill','settlement_payment','shipment','reservation','sales_return','purchase_return','invoice_request','migration_project','intake_review')`),
   check("custom_field_definitions_key_check", sql`${table.fieldKey} ~ '^[a-z][a-z0-9_]{0,63}$'`),
   check("custom_field_definitions_data_type_check", sql`${table.dataType} IN ('text','number','date','datetime','boolean','select','multi_select')`),
   check("custom_field_definitions_required_check", sql`${table.required} IN (0, 1)`),
@@ -1265,6 +1296,7 @@ export const orders = pgTable("orders", {
   migrationMode: text("migration_mode").notNull().default("live"),
   revision: integer("revision").notNull().default(1),
   customValues: jsonb("custom_values").notNull().default(sql`'{}'::jsonb`),
+  salesFieldRules: jsonb("sales_field_rules").notNull().default(sql`'[]'::jsonb`),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => [
@@ -1526,6 +1558,7 @@ export const orderItems = pgTable("order_items", {
   sourceDocumentId: text("source_document_id").references(() => sourceDocuments.id),
   sourceRowNumber: integer("source_row_number"),
   customValues: jsonb("custom_values").notNull().default(sql`'{}'::jsonb`),
+  salesFieldRules: jsonb("sales_field_rules").notNull().default(sql`'[]'::jsonb`),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }, (table) => [
@@ -1567,6 +1600,7 @@ export const orderItems = pgTable("order_items", {
 ]);
 
 export const salesQuotations = pgTable("sales_quotations", {
+  customValuesJson: jsonb("custom_values_json").notNull().default(sql`'{}'::jsonb`),
   id: serial("id").primaryKey(), companyId: integer("company_id").notNull().references(() => companies.id), quoteNumber: text("quote_number").notNull(),
   customerGroupId: integer("customer_group_id").notNull(), customerId: integer("customer_id").notNull(), orgUnitId: integer("org_unit_id"), opportunityId: integer("opportunity_id"),
   quoteDate: date("quote_date", { mode: "string" }).notNull(), validUntil: date("valid_until", { mode: "string" }).notNull(), taxRate: numeric("tax_rate", { precision: 9, scale: 6 }).notNull(),
@@ -1590,6 +1624,7 @@ export const salesQuotations = pgTable("sales_quotations", {
   check("sales_quotations_approval_check", sql`(${table.approvedByUserId} IS NULL)=(${table.approvedAt} IS NULL) AND (${table.status} NOT IN ('approved','converted') OR ${table.approvedAt} IS NOT NULL)`),
 ]);
 export const salesQuotationLines = pgTable("sales_quotation_lines", {
+  customValuesJson: jsonb("custom_values_json").notNull().default(sql`'{}'::jsonb`),
   id: serial("id").primaryKey(), companyId: integer("company_id").notNull().references(() => companies.id), quotationId: integer("quotation_id").notNull(),
   lineNumber: integer("line_number").notNull(), productId: integer("product_id").notNull(), productCode: text("product_code").notNull(), productName: text("product_name").notNull(),
   specification: text("specification").notNull().default(""), unit: text("unit").notNull(), quantity: numeric("quantity", { precision: 18, scale: 4 }).notNull(),
@@ -1785,10 +1820,43 @@ export const cashAccounts = pgTable("cash_accounts", {
   check("cash_accounts_status_check", sql`${table.status} IN ('active','archived')`),
 ]);
 
+export const customModules = pgTable("custom_modules", {
+  id: serial("id").primaryKey(), companyId: integer("company_id").notNull().references(() => companies.id),
+  name: text("name").notNull(), definition: jsonb("definition").notNull(),
+  status: text("status").notNull().default("active"), revision: integer("revision").notNull().default(1),
+  createdByUserId: integer("created_by_user_id").notNull().references(() => users.id),
+  createdAt: createdAt(), updatedAt: updatedAt(),
+}, t => [
+  uniqueIndex("custom_modules_identity").on(t.id, t.companyId),
+  uniqueIndex("custom_modules_name").on(t.companyId, sql`lower(${t.name})`),
+  check("custom_modules_status_check",sql`${t.status} IN ('active','archived')`),
+]);
+
+export const customModuleRecords = pgTable("custom_module_records", {
+  id: serial("id").primaryKey(), companyId: integer("company_id").notNull().references(() => companies.id),
+  moduleId: integer("module_id").notNull(), revision: integer("revision").notNull(),
+  definition: jsonb("definition").notNull(), valuesJson: jsonb("values_json").notNull(),
+  requestId: text("request_id").notNull(), mode: text("mode").notNull(), status: text("status").notNull(),
+  businessDate: date("business_date", { mode: "string" }).notNull(), dueDate: date("due_date", { mode: "string" }),
+  partyName: text("party_name").notNull().default(""), amount: numeric("amount",{precision:18,scale:4}),
+  createdByUserId: integer("created_by_user_id").notNull().references(() => users.id),
+  approvedByUserId: integer("approved_by_user_id").references(() => users.id),
+  createdAt: createdAt(), updatedAt: updatedAt(),
+}, t => [
+  foreignKey({name:"custom_module_records_tenant", columns:[t.moduleId,t.companyId], foreignColumns:[customModules.id,customModules.companyId]}),
+  uniqueIndex("custom_module_records_identity").on(t.id,t.companyId),
+  uniqueIndex("custom_module_records_request").on(t.companyId,t.moduleId,t.requestId),
+  index("custom_module_records_dates").on(t.companyId,t.moduleId,t.businessDate.desc(),t.id.desc()),
+  check("custom_module_records_mode_check",sql`${t.mode} IN ('record','stat','receivable','payable')`),
+  check("custom_module_records_state",sql`(${t.mode} IN ('record','stat') AND ${t.status} IN ('recorded','void') AND (${t.mode}='record')=(${t.amount} IS NULL))
+    OR (${t.mode} IN ('receivable','payable') AND ${t.status} IN ('pending','posted','void') AND ${t.partyName}<>''
+      AND ${t.dueDate} IS NOT NULL AND ${t.dueDate}>=${t.businessDate} AND ${t.amount} IS NOT NULL AND ${t.amount}>0 AND ${t.amount}=round(${t.amount},2))`),
+]);
+
 export const settlementBills = pgTable("settlement_bills", {
   id: serial("id").primaryKey(), companyId: integer("company_id").notNull().references(() => companies.id),
   billNumber: text("bill_number").notNull(), direction: text("direction").notNull(), sourceType: text("source_type").notNull(),
-  orderId: integer("order_id"), purchaseReceiptId: integer("purchase_receipt_id"), sourceNumber: text("source_number").notNull(), partyName: text("party_name").notNull(),
+  orderId: integer("order_id"), purchaseReceiptId: integer("purchase_receipt_id"), moduleRecordId: integer("module_record_id"), sourceNumber: text("source_number").notNull(), partyName: text("party_name").notNull(),
   businessDate: date("business_date", { mode: "string" }).notNull(), dueDate: date("due_date", { mode: "string" }),
   amount: numeric("amount", { precision: 20, scale: 2 }).notNull(), status: text("status").notNull().default("open"),
   notes: text("notes").notNull().default(""), cancelReason: text("cancel_reason"), revision: integer("revision").notNull().default(1),
@@ -1799,7 +1867,11 @@ export const settlementBills = pgTable("settlement_bills", {
   index("settlement_bills_date_idx").on(table.companyId, table.direction, table.businessDate),
   foreignKey({ name: "settlement_bills_order_company_fk", columns: [table.orderId, table.companyId], foreignColumns: [orders.id, orders.companyId] }),
   foreignKey({ name: "settlement_bills_receipt_company_fk", columns: [table.purchaseReceiptId, table.companyId], foreignColumns: [purchaseReceipts.id, purchaseReceipts.companyId] }),
-  check("settlement_bills_source_check", sql`(${table.direction}='receivable' AND ${table.sourceType}='sales_order' AND ${table.orderId} IS NOT NULL AND ${table.purchaseReceiptId} IS NULL) OR (${table.direction}='payable' AND ${table.sourceType}='purchase_receipt' AND ${table.orderId} IS NULL AND ${table.purchaseReceiptId} IS NOT NULL)`),
+  foreignKey({ name: "settlement_bills_module_company_fk", columns: [table.moduleRecordId, table.companyId], foreignColumns: [customModuleRecords.id, customModuleRecords.companyId] }),
+  uniqueIndex("settlement_bills_module_company_uidx").on(table.companyId,table.moduleRecordId).where(sql`${table.moduleRecordId} IS NOT NULL`),
+  check("settlement_bills_source_check", sql`(${table.direction}='receivable' AND ${table.sourceType}='sales_order' AND ${table.orderId} IS NOT NULL AND ${table.purchaseReceiptId} IS NULL AND ${table.moduleRecordId} IS NULL)
+    OR (${table.direction}='payable' AND ${table.sourceType}='purchase_receipt' AND ${table.orderId} IS NULL AND ${table.purchaseReceiptId} IS NOT NULL AND ${table.moduleRecordId} IS NULL)
+    OR (${table.direction} IN ('receivable','payable') AND ${table.sourceType}='module_record' AND ${table.orderId} IS NULL AND ${table.purchaseReceiptId} IS NULL AND ${table.moduleRecordId} IS NOT NULL)`),
   check("settlement_bills_amount_check", sql`${table.amount}>0`), check("settlement_bills_status_check", sql`${table.status} IN ('open','cancelled')`),
   check("settlement_bills_revision_check", sql`${table.revision}>0`), check("settlement_bills_due_date_check", sql`${table.dueDate} IS NULL OR ${table.dueDate}>=${table.businessDate}`),
   check("settlement_bills_cancel_check", sql`${table.status}<>'cancelled' OR (${table.cancelReason} IS NOT NULL AND char_length(btrim(${table.cancelReason})) BETWEEN 4 AND 500)`),
@@ -2235,6 +2307,7 @@ const crmBaseColumns = () => ({
   status: text("status").notNull().default("active"), revision: integer("revision").notNull().default(1), createdByUserId: integer("created_by_user_id").notNull().references(() => users.id), createdAt: createdAt(), updatedAt: updatedAt(),
 });
 export const crmContacts = pgTable("crm_contacts", {
+  customValuesJson: jsonb("custom_values_json").notNull().default(sql`'{}'::jsonb`),
   ...crmBaseColumns(), customerId: integer("customer_id").notNull(), name: text("name").notNull(), jobTitle: text("job_title").notNull().default(""),
   phone: text("phone").notNull().default(""), email: text("email").notNull().default(""), notes: text("notes").notNull().default(""),
 }, table => [
@@ -2246,6 +2319,7 @@ export const crmContacts = pgTable("crm_contacts", {
   check("crm_contacts_status_check", sql`${table.status} IN ('active','archived')`), check("crm_contacts_revision_check", sql`${table.revision}>0`),
 ]);
 export const crmOpportunities = pgTable("crm_opportunities", {
+  customValuesJson: jsonb("custom_values_json").notNull().default(sql`'{}'::jsonb`),
   ...crmBaseColumns(), customerId: integer("customer_id"), contactId: integer("contact_id"), title: text("title").notNull(),
   prospectName: text("prospect_name").notNull().default(""), source: text("source").notNull().default(""), expectedAmount: numeric("expected_amount", { precision: 20, scale: 2 }).notNull().default("0"),
   expectedCloseDate: date("expected_close_date", { mode: "string" }), nextFollowUpDate: date("next_follow_up_date", { mode: "string" }),
@@ -2262,6 +2336,7 @@ export const crmOpportunities = pgTable("crm_opportunities", {
   check("crm_opportunities_closed_check", sql`(${table.stage} IN ('won','lost'))=(${table.closedAt} IS NOT NULL)`),
 ]);
 export const crmActivities = pgTable("crm_activities", {
+  customValuesJson: jsonb("custom_values_json").notNull().default(sql`'{}'::jsonb`),
   ...crmBaseColumns(), customerId: integer("customer_id"), contactId: integer("contact_id"), opportunityId: integer("opportunity_id"), kind: text("kind").notNull(), subject: text("subject").notNull(),
   content: text("content").notNull().default(""), occurredDate: date("occurred_date", { mode: "string" }).notNull(), dueDate: date("due_date", { mode: "string" }), taskStatus: text("task_status").notNull().default("done"),
   completionNote: text("completion_note").notNull().default(""), completedAt: timestamp("completed_at", { withTimezone: true, mode: "string" }),

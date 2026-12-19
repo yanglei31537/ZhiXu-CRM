@@ -12,6 +12,8 @@ const source = await readFile(new URL("../app/components/PurchasingPage.tsx", im
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const business = {};
 const navigation = {};
+const credit = {};
+vm.runInNewContext(compile(await readFile(new URL("../lib/purchase-credit.ts", import.meta.url), "utf8")), { exports: credit });
 vm.runInNewContext(compile(await readFile(new URL("../lib/inventory-source-navigation.ts", import.meta.url), "utf8")), { exports: navigation });
 vm.runInNewContext(compile(await readFile(new URL("../lib/business-date.ts", import.meta.url), "utf8")), { exports: business, Date, Intl });
 const options = { suppliers: [{ id: 4, code: "S1", name: "供货商" }], warehouses: [{ id: 6, code: "W1", name: "仓库", batchManaged: false }], products: [{ id: 8, code: "P1", name: "候选商品", specification: "A", unit: "件", taxRate: "0.13", status: "active" }] };
@@ -37,8 +39,8 @@ function harness(fetchOverride, props = {}) {
     useEffect(effect, deps) { const index = cursor++, previous = slots[index]; if (!previous || !same(previous.deps, deps)) pending.push(() => { previous?.cleanup?.(); slots[index] = { deps, effect: true, cleanup: effect() }; }); },
   };
   let navigationCount = 0;
-  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": business, "../../lib/inventory-source-navigation": navigation,
-    "./PurchasingPage.module.css": { default: new Proxy({}, { get: (_t, key) => String(key) }) }, "./OperationsExportButton": { default: Symbol("export") }, "./ConfigurableDataTable": { default: Symbol("table") }, "./ModalLayer": { default: Symbol("portal"), notifyWorkspaceNavigation() { navigationCount++; } },
+  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": business, "../../lib/purchase-credit": credit, "../../lib/inventory-source-navigation": navigation,
+    "./PurchasingPage.module.css": { default: new Proxy({}, { get: (_t, key) => String(key) }) }, "./OperationsExportButton": { default: Symbol("export") }, "./BusinessFields": { BusinessFields: () => null, BusinessValues: () => null, businessFieldPayload: form => form?.businessFields ? {businessFields:form.businessFields} : {} }, "./ConfigurableDataTable": { default: Symbol("table") }, "./ModalLayer": { default: Symbol("portal"), notifyWorkspaceNavigation() { navigationCount++; } },
     "./useDialogDismissGuard": { useDialogDismissGuard: () => ({ captureProps: {}, requestClose() {} }) }, "./GuardedModalLayer": { notifyWorkspaceFormSaved(form) { form.saved = (form.saved ?? 0) + 1; } },
   };
   const exports = {};
@@ -156,6 +158,19 @@ for (const outcome of ["network", "server", "timeout", "invalid-json", "malforme
   assert.deepEqual(mutationCalls(h)[0].body, mutationCalls(h)[1].body); assert.match(words(h.draw()), /已确认此前提交成功，未重复执行/);
 });
 
+test("draft edit reads new fields before fingerprinting and reuses the original values on uncertain retry", async () => {
+  const h = harness((_url, init) => init?.method === "POST" ? fail(503) : undefined);
+  const tree = await draft(h);
+  const submitted = event(); submitted.currentTarget.businessFields = { shipping: "按批发货", verified: false };
+  draftForm(tree).props.onSubmit(submitted); await tick();
+  const retry = event(); retry.currentTarget.businessFields = { shipping: "未提交内容" };
+  draftForm(h.draw()).props.onSubmit(retry); await tick();
+  const [first, second] = mutationCalls(h);
+  assert.equal(first.body.action, "update_draft");
+  assert.deepEqual(first.body.businessFields, submitted.currentTarget.businessFields);
+  assert.deepEqual(second.body, first.body);
+});
+
 test("known validation failures keep inputs and key until the user changes content", async () => {
   const h = harness((_url, init) => init?.method === "POST" ? fail() : undefined); let tree = await draft(h);
   for (let i = 0; i < 2; i++) { draftForm(tree).props.onSubmit(event()); await tick(); tree = h.draw(); }
@@ -256,6 +271,19 @@ test("read-only version tables paginate actual rows 20/50/100 and jump without f
 });
 
 const openPurchase = { ...order, status: "partial_received", quantity: "100.000001", receivedQuantity: "60.000000", closedQuantity: "0.000000", remainingQuantity: "40.000001", approvedBy: "审批人", lines: [{ ...sourceLine, quantity: "100.000001", receivedQuantity: "60.000000", closedQuantity: "0.000000", remainingQuantity: "40.000001" }], receipts: [{ id: 15, inventoryDocumentId: 815, documentNumber: "IN-REAL-815", businessDate: "2026-01-02", createdBy: "收货人", amountExcludingTax: "10.00", taxAmount: "1.30", amountIncludingTax: "11.30", lines: [] }] };
+test("purchase receipt sends its own custom values with the selected receipt lines", async () => {
+  const h = harness((_url, init) => init?.method === "POST" ? fail(400) : undefined, {order:openPurchase});
+  let tree = await open(h);
+  button(tree,"登记收货入库").props.onClick(); tree = h.draw();
+  button(tree,"填入全部待收数量").props.onClick(); tree = h.draw();
+  const submitted = event(); submitted.currentTarget.businessFields = { batchNote: "隔离检查" };
+  find(tree,"form",p => p.onSubmit?.name === "submitReceive").props.onSubmit(submitted); await tick();
+  const [first] = mutationCalls(h);
+  assert.equal(first.body.action,"receive");
+  assert.deepEqual(first.body.businessFields,submitted.currentTarget.businessFields);
+  assert.equal(first.body.lines.length, 1);
+});
+
 const closedPurchase = { ...openPurchase, revision: 4, status: "closed", closedQuantity: "40.000001", remainingQuantity: "0.000000", closeReason: "供应商确认余量停止交付", closedBy: "管理员", closedAt: "2026-11-06T03:00:00Z", lines: openPurchase.lines.map(line => ({ ...line, closedQuantity: line.remainingQuantity, remainingQuantity: "0.000000" })), history: [{ revision: 4, action: "close_remaining", reason: "供应商确认余量停止交付", actor: "管理员", createdAt: "2026-11-06T03:00:00Z" }] };
 const closingForm = tree => find(tree, "form", props => props.onSubmit?.name === "submitCloseRemaining");
 async function closing(h) {

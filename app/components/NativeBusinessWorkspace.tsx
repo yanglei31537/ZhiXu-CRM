@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from "react";
 import { AppWindow, ExternalLink } from "lucide-react";
+import { openWorkspaceHome } from "../../lib/desktop-window";
 import "./NativeBusinessWorkspace.css";
 
 type Props = { children: ReactNode; label: string; moduleId?: string; companyName: string; standalone: boolean; tools?: ReactNode; onOpenWindow?: () => void; notice?: string; onRetry?: () => void; onOpenInline?: () => void };
@@ -49,7 +50,11 @@ export default function NativeBusinessWorkspace({ children, label, moduleId, com
   }, [label, companyName]);
   return <section className={`native-business-workspace ${standalone ? 'is-standalone' : ''}`} aria-label={standalone ? `${label}独立业务窗口` : '业务工作台'}>
     <header className="native-business-heading">
-      <div className="native-business-identity"><AppWindow size={18} /><strong>{label}</strong><span>{companyName}</span></div>
+      <div className="native-business-identity">
+        {standalone ? <button type="button" className="native-workspace-home" title="返回工作台" aria-label="智序，返回工作台"
+          onClick={() => void openWorkspaceHome().then(result => { if (!result.opened) window.alert(result.reason); })}>智序</button> : <AppWindow size={18} />}
+        <strong>{label}</strong><span>{companyName}</span>
+      </div>
       {!standalone && onOpenWindow && <button type="button" onClick={onOpenWindow}><ExternalLink size={15} />在独立窗口打开</button>}
       {standalone && tools && <div className="native-business-tools">{tools}</div>}
     </header>

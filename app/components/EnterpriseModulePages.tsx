@@ -30,6 +30,10 @@ import { notifyWorkspaceFormSaved } from "./GuardedModalLayer";
 import CustomFieldValuesEditor, { customFieldInput, customValuesFromForm, useCustomFieldDefinitions, withoutCustomInputs } from "./CustomFieldValuesEditor";
 import { useDialogDismissGuard } from "./useDialogDismissGuard";
 import InventoryLedgerTable from "./InventoryLedgerTable";
+import ConfigurableDataTable from "./ConfigurableDataTable";
+import { FieldSetupButton } from "./InlineFieldSettings";
+import CatalogFilter from "./CatalogFilter";
+import type { CatalogCriterion } from "../../lib/catalog-filter-types";
 
 type ModuleProps = { companyId: number };
 type Feedback = { tone: "success" | "error"; message: string } | null;
@@ -66,7 +70,6 @@ type MigrationDetailPayload = {
   issues: MigrationIssue[];
   capabilities: { directUpload: boolean; directUploadMaxBytes: number; resumableUpload: boolean; tenGigabyteUpload: boolean; durableExternalWorker: boolean; commitImplemented: boolean; note: string };
 };
-type CustomField = { id: number; entityType: string; fieldKey: string; label: string; dataType: string; required: boolean; searchable: boolean; aiAliases: string[]; status: string; revision: number; sortOrder: number };
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
@@ -200,13 +203,22 @@ function matchedExternalCode(product: Product, query?: string) {
   </small>;
 }
 
-export function ProductsPage({ companyId, canReadProducts, canWriteProducts, canReadSuppliers, canWriteSuppliers, view }: ModuleProps & {
+type CatalogProps = ModuleProps & {
   canReadProducts: boolean; canWriteProducts: boolean; canReadSuppliers: boolean; canWriteSuppliers: boolean; view?: "products" | "suppliers";
-}) {
+};
+
+export function ProductsPage(props: CatalogProps) {
+  return <CatalogWorkspace key={props.companyId + ":" + props.view} {...props} />;
+}
+
+function CatalogWorkspace({ companyId, canReadProducts, canWriteProducts, canReadSuppliers, canWriteSuppliers, view }: CatalogProps) {
+  const [filters,setFilters] = useState<CatalogCriterion[]>([]);
   const [tab, setTab] = useState<ProductTab>(view === "suppliers" ? "suppliers" : canReadProducts ? "products" : "suppliers");
   const [data, setData] = useState<ProductsPayload>({ products: [], categories: [], brands: [], suppliers: [] });
   const [totals, setTotals] = useState<Partial<Record<ProductTab, number>>>({});
   const listRequest = useRef(0);
+  const inFlight = useRef<AbortController | null>(null);
+  useEffect(() => () => inFlight.current?.abort(), []);
   const [pagination, setPagination] = useState<PagePagination>({ entity: canReadProducts ? "products" : "suppliers", page: 1, pageSize: 100, total: 0, totalPages: 0 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -224,6 +236,9 @@ export function ProductsPage({ companyId, canReadProducts, canWriteProducts, can
 
   const load = useCallback(async () => {
     const request = ++listRequest.current;
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
     setLoading(true); setError("");
     try {
       const params = new URLSearchParams({ companyId: String(companyId), entity: tab });
@@ -232,19 +247,26 @@ export function ProductsPage({ companyId, canReadProducts, canWriteProducts, can
         params.set("page", String(page)); params.set("pageSize", "100");
         if (query) params.set("q", query);
       }
-      const payload = await requestJson<ProductsResponse>(`/api/products?${params.toString()}`);
+      const payload = filters.length
+        ? await requestJson<ProductsResponse>(`/api/products/filter?${params.toString()}`, {
+            method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({filters}), signal:controller.signal,
+          })
+        : await requestJson<ProductsResponse>(`/api/products?${params.toString()}`, {signal:controller.signal});
       if (request !== listRequest.current) return;
       if (tab === "products") setData(current => ({ ...current, products: payload.products ?? [] }));
       if (tab === "categories") setData(current => ({ ...current, categories: payload.categories ?? [] }));
       if (tab === "brands") setData(current => ({ ...current, brands: payload.brands ?? [] }));
       if (tab === "suppliers") setData(current => ({ ...current, suppliers: payload.suppliers ?? [] }));
       const total = payload.pagination?.total ?? (tab === "products" ? payload.products?.length : tab === "suppliers" ? payload.suppliers?.length : tab === "categories" ? payload.categories?.length : payload.brands?.length) ?? 0;
-      if (!query) setTotals(current => ({ ...current, [tab]: total }));
+      if (!query && !filters.length) setTotals(current => ({ ...current, [tab]: total }));
+      if (payload.pagination && page > Math.max(1, payload.pagination.totalPages ?? 1)) {
+        setPage(Math.max(1, payload.pagination.totalPages ?? 1));
+      }
       setPagination(payload.pagination ?? { entity: tab, page: 1, pageSize: total || 1, total, totalPages: total ? 1 : 0 });
     }
     catch (reason) { if (request === listRequest.current) setError(reason instanceof Error ? reason.message : "商品资料加载失败"); }
     finally { if (request === listRequest.current) setLoading(false); }
-  }, [companyId, page, query, tab, includeArchived]);
+  }, [companyId, page, query, tab, includeArchived, filters]);
   useDeferredLoad(load);
 
   useEffect(() => {
@@ -254,7 +276,7 @@ export function ProductsPage({ companyId, canReadProducts, canWriteProducts, can
   }, [queryInput, tab]);
 
   function changeTab(next: ProductTab) {
-    setTab(next); setPage(1); setQuery(""); setQueryInput(""); setFeedback(null);
+    setTab(next); setPage(1); setQuery(""); setQueryInput(""); setFeedback(null); setFilters([]);
   }
 
   async function openCreateForm() {
@@ -314,6 +336,10 @@ export function ProductsPage({ companyId, canReadProducts, canWriteProducts, can
   const canWriteCurrentTab = tab === "suppliers" ? canWriteSuppliers : canWriteProducts;
   const totalPages = Math.max(1, pagination.totalPages ?? Math.ceil(pagination.total / Math.max(1, pagination.pageSize)));
   const pagedTab = tab === "products" || tab === "suppliers";
+  const masterName = (item: Product | ProductCategory | ProductBrand | Supplier) => <strong>{canWriteCurrentTab
+    ? <button type="button" className="button-link" title="编辑、归档或恢复" onClick={() => { setFeedback(null); setEditingRecord(item); }}>{item.name} <Pencil size={13} /></button>
+    : item.name}</strong>;
+  const statusColumn = { key: "status", label: "状态", defaultWidth: 96, render: (item: MasterRecord) => item.status === "active" ? "正常" : "已归档" };
 
   const title = view === "suppliers" ? "供应商档案" : view === "products" ? "商品资料" : "商品与供应商";
   return <div className="page-stack catalog-workspace">
@@ -330,17 +356,43 @@ export function ProductsPage({ companyId, canReadProducts, canWriteProducts, can
           <input type="search" value={queryInput} aria-label={tab === "products" ? "搜索商品" : "搜索供应商"} onChange={event => setQueryInput(event.target.value)}
             placeholder={tab === "products" ? "搜索商品编码、外部编码、名称、规格、分类或品牌" : "搜索供应商编码、名称、税号或采购员"} />
         </label>}
-        <span className="catalog-result-count" role="status">{loading ? "查询中…" : !error && pagination.entity === tab ? `共 ${pagination.total.toLocaleString("zh-CN")} 条` : ""}</span>
+        <CatalogFilter key={tab} companyId={companyId} entity={tab} includeArchived={includeArchived}
+          query={query} filters={filters} onChange={next=>{ setPage(1); setFilters(next); }} />
+        <span className="catalog-result-count" role="status">{loading ? "查询中…" : !error && pagination.entity === tab ? `${filters.length ? "筛选到" : "共"} ${pagination.total.toLocaleString("zh-CN")} 条` : ""}</span>
         <label className="catalog-archive" title="可查看、编辑和恢复已归档的资料"><input type="checkbox" checked={includeArchived} onChange={event => { setIncludeArchived(event.target.checked); setTotals({}); setPage(1); }} />显示已归档资料</label>
       </div>
       <LoadState loading={loading} error={error} onRetry={() => void load()} />
       {!loading && !error && <>
-      {tab === "products" && <>
-        <div className="data-table-wrap"><table className="data-table"><thead><tr><th>商品编码</th><th>名称 / 规格</th><th>分类</th><th>品牌</th><th>供应商</th><th>单位</th><th>税率</th><th>状态</th></tr></thead><tbody>{data.products.map(item => <tr key={item.id}><td className="mono-cell">{item.code}</td><td><strong>{canWriteCurrentTab ? <button type="button" className="button-link" title="编辑、归档或恢复" onClick={() => { setFeedback(null); setEditingRecord(item); }}>{item.name} <Pencil size={13} /></button> : item.name}</strong><small className="block-small">{item.specification || "未填写规格"}</small>{matchedExternalCode(item, pagination.q)}</td><td>{item.categoryName || "未分类"}</td><td>{item.brandName || "—"}</td><td>{item.supplierName || "—"}</td><td>{item.unit || "—"}</td><td>{Number(item.taxRate || 0) * 100}%</td><td>{item.status === "active" ? "正常" : "已归档"}</td></tr>)}{data.products.length === 0 && <EmptyRows text="暂无匹配商品" />}</tbody></table></div>
-      </>}
-      {tab === "categories" && <div className="data-table-wrap"><table className="data-table"><thead><tr><th>分类编码</th><th>分类名称</th><th>上级分类</th><th>状态</th></tr></thead><tbody>{data.categories.map(item => <tr key={item.id}><td className="mono-cell">{item.code}</td><td><strong>{canWriteCurrentTab ? <button type="button" className="button-link" title="编辑、归档或恢复" onClick={() => { setFeedback(null); setEditingRecord(item); }}>{item.name} <Pencil size={13} /></button> : item.name}</strong></td><td>{item.parentName || "一级分类"}</td><td>{item.status === "active" ? "正常" : "已归档"}</td></tr>)}{data.categories.length === 0 && <EmptyRows text="暂无商品分类" />}</tbody></table></div>}
-      {tab === "brands" && <div className="data-table-wrap"><table className="data-table"><thead><tr><th>品牌编码</th><th>品牌名称</th><th>状态</th></tr></thead><tbody>{data.brands.map(item => <tr key={item.id}><td className="mono-cell">{item.code}</td><td><strong>{canWriteCurrentTab ? <button type="button" className="button-link" title="编辑、归档或恢复" onClick={() => { setFeedback(null); setEditingRecord(item); }}>{item.name} <Pencil size={13} /></button> : item.name}</strong></td><td>{item.status === "active" ? "正常" : "已归档"}</td></tr>)}{data.brands.length === 0 && <EmptyRows text="暂无品牌" />}</tbody></table></div>}
-      {tab === "suppliers" && <div className="data-table-wrap"><table className="data-table"><thead><tr><th>供应商编码</th><th>供应商 / 简称</th><th>税号</th><th>采购员 / 部门</th><th>结算方式</th><th>联系人 / 电话</th><th>状态</th></tr></thead><tbody>{data.suppliers.map(item => <tr key={item.id}><td className="mono-cell">{item.code}</td><td><strong>{canWriteCurrentTab ? <button type="button" className="button-link" title="编辑、归档或恢复" onClick={() => { setFeedback(null); setEditingRecord(item); }}>{item.name} <Pencil size={13} /></button> : item.name}</strong><small className="block-small">{item.shortName || "未填写简称"}</small></td><td className="mono-cell">{item.taxNumber || "—"}</td><td>{item.purchaserName || "未指定"}<small className="block-small">{item.purchasingDepartment || "未分配采购部门"}</small></td><td>{item.settlementMethod || "—"}</td><td>{item.contactName || "—"}<small className="block-small">{item.phone || "—"}</small></td><td>{item.status === "active" ? "正常" : "已归档"}</td></tr>)}{data.suppliers.length === 0 && <EmptyRows text="暂无匹配供应商" />}</tbody></table></div>}
+      {tab === "products" && <ConfigurableDataTable<Product> tableId="catalog.products" tableLabel="商品档案" customEntityType="product" rows={data.products} rowKey="id" empty="暂无匹配商品" columns={[
+        { key: "code", label: "商品编码", defaultWidth: 146, cellClassName: "mono-cell", render: item => item.code },
+        { key: "name", label: "名称 / 规格", defaultWidth: 220, requiredVisible: true, render: item => <>{masterName(item)}<small className="block-small">{item.specification || "未填写规格"}</small>{matchedExternalCode(item,pagination.q)}</> },
+        { key: "category", label: "分类", defaultWidth: 112, render: item => item.categoryName || "未分类" },
+        { key: "brand", label: "品牌", defaultWidth: 112, render: item => item.brandName || "—" },
+        { key: "supplier", label: "供应商", defaultWidth: 165, render: item => item.supplierName || "—" },
+        { key: "unit", label: "单位", defaultWidth: 84, render: item => item.unit || "—" },
+        { key: "taxRate", label: "税率", defaultWidth: 84, render: item => <>{Number(item.taxRate || 0) * 100}%</> },
+        statusColumn,
+      ]} />}
+      {tab === "categories" && <ConfigurableDataTable<ProductCategory> tableId="catalog.categories" tableLabel="商品分类" customEntityType="product_category" rows={data.categories} rowKey="id" empty="暂无商品分类" columns={[
+        { key: "code", label: "分类编码", defaultWidth: 170, cellClassName: "mono-cell", render: item => item.code },
+        { key: "name", label: "分类名称", defaultWidth: 260, requiredVisible: true, render: masterName },
+        { key: "parent", label: "上级分类", defaultWidth: 220, render: item => item.parentName || "一级分类" },
+        statusColumn,
+      ]} />}
+      {tab === "brands" && <ConfigurableDataTable<ProductBrand> tableId="catalog.brands" tableLabel="商品品牌" customEntityType="product_brand" rows={data.brands} rowKey="id" empty="暂无品牌" columns={[
+        { key: "code", label: "品牌编码", defaultWidth: 180, cellClassName: "mono-cell", render: item => item.code },
+        { key: "name", label: "品牌名称", defaultWidth: 280, requiredVisible: true, render: masterName },
+        statusColumn,
+      ]} />}
+      {tab === "suppliers" && <ConfigurableDataTable<Supplier> tableId="catalog.suppliers" tableLabel="供应商档案" customEntityType="supplier" rows={data.suppliers} rowKey="id" empty="暂无匹配供应商" columns={[
+        { key: "code", label: "供应商编码", defaultWidth: 140, cellClassName: "mono-cell", render: item => item.code },
+        { key: "name", label: "供应商 / 简称", defaultWidth: 210, requiredVisible: true, render: item => <>{masterName(item)}<small className="block-small">{item.shortName || "未填写简称"}</small></> },
+        { key: "taxNumber", label: "税号", defaultWidth: 185, cellClassName: "mono-cell", render: item => item.taxNumber || "—" },
+        { key: "purchaser", label: "采购员 / 部门", defaultWidth: 156, render: item => <>{item.purchaserName || "未指定"}<small className="block-small">{item.purchasingDepartment || "未分配采购部门"}</small></> },
+        { key: "settlementMethod", label: "结算方式", defaultWidth: 120, render: item => item.settlementMethod || "—" },
+        { key: "contact", label: "联系人 / 电话", defaultWidth: 160, render: item => <>{item.contactName || "—"}<small className="block-small">{item.phone || "—"}</small></> },
+        statusColumn,
+      ]} />}
       {pagedTab && <div className="table-toolbar"><span className="muted">第 {pagination.page} / {totalPages} 页，每页最多 {pagination.pageSize} 条</span><div className="button-row"><button type="button" className="secondary-btn" disabled={pagination.page <= 1} onClick={() => setPage(current => Math.max(1, current - 1))}>上一页</button><button type="button" className="secondary-btn" disabled={pagination.page >= totalPages} onClick={() => setPage(current => current + 1)}>下一页</button></div></div>}
       </>}
     </article>
@@ -370,6 +422,7 @@ function OrganizationEditDialog({ companyId, department, employee, departments, 
 }) {
   const [saving, setSaving] = useState(false); const [error, setError] = useState("");
   const record = department ?? employee!;
+  const fields = useCustomFieldDefinitions(companyId, department ? "company_department" : "employee");
   const blockedParents = useMemo(() => {
     const blocked = new Set<number>(department ? [department.id] : []); let changed = true;
     while (changed) { changed = false; for (const item of departments) if (item.parentId && blocked.has(item.parentId) && !blocked.has(item.id)) { blocked.add(item.id); changed = true; } }
@@ -377,7 +430,10 @@ function OrganizationEditDialog({ companyId, department, employee, departments, 
   }, [department, departments]);
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSaving(true); setError("");
-    const body: Record<string, unknown> = Object.fromEntries(new FormData(event.currentTarget));
+    const form = new FormData(event.currentTarget);
+    const body: Record<string, unknown> = withoutCustomInputs(form,"org_edit__");
+    if (!fields.ready) { setError(fields.error || "请等待字段加载完成"); setSaving(false); return; }
+    if (fields.fields.length) body.customValues = customValuesFromForm(form,fields.fields,"org_edit__");
     if (employee) { if (!body.phone) delete body.phone; if (!body.email) delete body.email; }
     try {
       await requestJson(department ? "/api/organization" : `/api/organization/employees/${record.id}`, {
@@ -401,8 +457,9 @@ function OrganizationEditDialog({ companyId, department, employee, departments, 
         <label><span>入职日期</span><input name="hireDate" type="date" defaultValue={employee?.hireDate?.slice(0, 10)} /></label><label><span>离职日期</span><input name="leaveDate" type="date" defaultValue={employee?.leaveDate?.slice(0, 10)} /></label>
         <p className="muted wide">此处只修改人事档案，不修改登录账号、账号状态或角色权限。离职员工的登录权限请另由管理员在公司成员中处理。</p>
       </>}
-      <label className="wide"><span>修改原因 *</span><textarea name="reason" required maxLength={500} rows={2} /></label>
-    </div></fieldset>{error && <p className="form-error" role="alert">{error}</p>}<div className="review-actions"><button type="button" data-dialog-dismiss className="secondary-btn" disabled={saving} onClick={onClose}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "保存中..." : "保存并记录变更"}</button></div>
+    </div><CustomFieldValuesEditor {...fields} values={record.customValues} onRetry={fields.retry} prefix="org_edit__" />
+      <div className="form-grid"><label className="wide"><span>修改原因 *</span><textarea name="reason" required maxLength={500} rows={2} /></label></div>
+    </fieldset>{error && <p className="form-error" role="alert">{error}</p>}<div className="review-actions"><button type="button" data-dialog-dismiss className="secondary-btn" disabled={saving} onClick={onClose}>取消</button><button className="primary-btn" disabled={saving || !fields.ready}>{saving ? "保存中..." : "保存并记录变更"}</button></div>
   </form></Dialog>;
 }
 
@@ -491,6 +548,7 @@ export function OrganizationPage({ companyId, preferenceOwnerKey, canReadDepartm
   const [selectedDepartment, setSelectedDepartment] = useState<DepartmentSelection>("all");
   const [includeArchivedDepartments, setIncludeArchivedDepartments] = useState(false);
   const [editingDepartment, setEditingDepartment] = useState<Department | null>(null);
+  const departmentFields = useCustomFieldDefinitions(companyId, "company_department", dialog === "department");
   const [editingBasicEmployee, setEditingBasicEmployee] = useState<Employee | null>(null);
   const [accountEmployee, setAccountEmployee] = useState<Employee | null>(null);
   const [includeDescendants, setIncludeDescendants] = useState(true);
@@ -590,6 +648,10 @@ export function OrganizationPage({ companyId, preferenceOwnerKey, canReadDepartm
     const form = new FormData(event.currentTarget); const entity = String(form.get("entity")); const body: Record<string, unknown> = Object.fromEntries(form.entries());
     for (const key of [...form.keys()]) if (key.startsWith("custom__")) delete body[key];
     if (entity === "employee") body.customValues = customValuesFromForm(form, data.employeeFields, "custom__");
+    if (entity === "department") {
+      if (!departmentFields.ready) { setSaving(false); setFormError(departmentFields.error || "请等待字段加载完成"); return; }
+      body.customValues = customValuesFromForm(form, departmentFields.fields, "custom__");
+    }
     try {
       const result = await requestJson<{ department?: Department }>("/api/organization", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId, ...body }) });
       if (entity === "department" && result.department) {
@@ -609,7 +671,7 @@ export function OrganizationPage({ companyId, preferenceOwnerKey, canReadDepartm
     try {
       const result = await requestJson<{ field: EmployeeField }>("/api/custom-fields", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         companyId, entityType: "employee", label: String(form.get("label") ?? ""), dataType: customFieldType,
-        required: false, options: ["select", "multi_select"].includes(customFieldType) ? options : [],
+        required: form.get("required") === "on", options: ["select", "multi_select"].includes(customFieldType) ? options : [],
       }) });
       const columnKey = `custom:${result.field.fieldKey}`;
       const fullCurrentOrder = [...draftOrderedColumns.map(column => column.key).filter(key => key !== columnKey), columnKey];
@@ -773,7 +835,13 @@ export function OrganizationPage({ companyId, preferenceOwnerKey, canReadDepartm
       <article className="panel organization-table-panel">
         {tab === "departments" ? <>
           <div className="organization-table-toolbar"><div><strong>{selectedDepartmentName}</strong><span>部门档案</span></div>{canWriteDepartments && <button type="button" className="secondary-btn" onClick={() => { setFormError(""); setDialog("department"); }}><Plus size={15} />新增部门</button>}</div>
-          <div className="data-table-wrap"><table className="data-table organization-data-table"><thead><tr><th>部门编码</th><th>部门名称</th><th>上级部门</th><th>负责人</th><th>状态</th></tr></thead><tbody>{departmentTableRows.map(item => <tr key={item.id}><td className="mono-cell">{item.code}</td><td><strong>{canWriteDepartments ? <button type="button" className="button-link" title="编辑部门、停用或恢复" onClick={() => setEditingDepartment(item)}>{item.name} <Pencil size={13} /></button> : item.name}</strong></td><td>{item.parentName || "一级部门"}</td><td>{item.managerName || "—"}</td><td>{item.status === "active" ? "正常" : "已归档"}</td></tr>)}{departmentTableRows.length === 0 && <EmptyRows text="暂无本公司部门" />}</tbody></table></div>
+          <ConfigurableDataTable<Department> tableId="organization.departments" tableLabel="部门档案" customEntityType="company_department" rows={departmentTableRows} rowKey="id" empty="暂无本公司部门" columns={[
+            { key: "code", label: "部门编码", defaultWidth: 150, cellClassName: "mono-cell", render: item => item.code },
+            { key: "name", label: "部门名称", defaultWidth: 195, requiredVisible: true, render: item => <strong>{canWriteDepartments ? <button type="button" className="button-link" title="编辑部门、停用或恢复" onClick={() => setEditingDepartment(item)}>{item.name} <Pencil size={13} /></button> : item.name}</strong> },
+            { key: "parent", label: "上级部门", defaultWidth: 170, render: item => item.parentName || "一级部门" },
+            { key: "manager", label: "负责人", defaultWidth: 140, render: item => item.managerName || "—" },
+            { key: "status", label: "状态", defaultWidth: 98, render: item => item.status === "active" ? "正常" : "已归档" },
+          ]} />
         </> : <>
           <div className="organization-table-toolbar organization-employee-toolbar">
             <div><strong>{selectedDepartmentName}</strong><span>共 {data.pagination.total} 名员工</span></div>
@@ -795,7 +863,10 @@ export function OrganizationPage({ companyId, preferenceOwnerKey, canReadDepartm
         </>}
       </article>
     </div>}
-    {(dialog === "department" || dialog === "employee") && <Dialog title={dialog === "department" ? "新增本公司部门" : "新增员工档案"} busy={saving} onClose={() => setDialog(null)}><form onSubmit={createRecord}><input type="hidden" name="entity" value={dialog === "department" ? "department" : "employee"} /><div className="form-grid">{dialog === "department" ? <><label><span>部门编码 *</span><input name="code" required maxLength={50} /></label><label><span>部门名称 *</span><input name="name" required maxLength={150} /></label><label><span>上级部门</span><select name="parentId" defaultValue={typeof selectedDepartment === "number" ? String(selectedDepartment) : ""}><option value="">一级部门</option>{departmentRows.map(item => <option key={item.id} value={item.id}>{"　".repeat(item.depth)}{item.name}</option>)}</select></label></> : <><label><span>员工编码 *</span><input name="employeeCode" required maxLength={50} /></label><label><span>姓名 *</span><input name="name" required maxLength={100} /></label><label><span>所属部门</span><select name="departmentId" defaultValue={typeof selectedDepartment === "number" ? String(selectedDepartment) : ""}><option value="">未分配</option>{departmentRows.map(item => <option key={item.id} value={item.id}>{"　".repeat(item.depth)}{item.name}</option>)}</select></label><label><span>岗位</span><input name="jobTitle" maxLength={100} /></label><label><span>联系电话</span><input name="phone" maxLength={50} /></label><label><span>邮箱（用于开通账号）</span><input name="email" type="email" maxLength={254} placeholder="员工本人邮箱" /></label>{data.employeeFields.map(field => <label key={field.id} className={field.dataType === "multi_select" ? "wide" : ""}><span>{field.label}{field.required ? " *" : ""}</span>{customFieldInput(field, null, "custom__")}</label>)}<label className="wide"><span>原系统权限说明</span><textarea name="permissionProposal" rows={3} maxLength={2000} placeholder="仅作为管理员确认依据，不会自动开通权限" /></label></>}</div>{formError && <p className="form-error" role="alert">{formError}</p>}<div className="review-actions"><button data-dialog-dismiss type="button" className="secondary-btn" onClick={() => setDialog(null)}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "正在保存..." : "保存"}</button></div></form></Dialog>}
+    {(dialog === "department" || dialog === "employee") && <Dialog title={dialog === "department" ? "新增本公司部门" : "新增员工档案"} busy={saving} onClose={() => setDialog(null)}><form onSubmit={createRecord}><input type="hidden" name="entity" value={dialog === "department" ? "department" : "employee"} /><div className="form-grid">{dialog === "department" ? <><label><span>部门编码 *</span><input name="code" required maxLength={50} /></label><label><span>部门名称 *</span><input name="name" required maxLength={150} /></label><label><span>上级部门</span><select name="parentId" defaultValue={typeof selectedDepartment === "number" ? String(selectedDepartment) : ""}><option value="">一级部门</option>{departmentRows.map(item => <option key={item.id} value={item.id}>{"　".repeat(item.depth)}{item.name}</option>)}</select></label></> : <><label><span>员工编码 *</span><input name="employeeCode" required maxLength={50} /></label><label><span>姓名 *</span><input name="name" required maxLength={100} /></label><label><span>所属部门</span><select name="departmentId" defaultValue={typeof selectedDepartment === "number" ? String(selectedDepartment) : ""}><option value="">未分配</option>{departmentRows.map(item => <option key={item.id} value={item.id}>{"　".repeat(item.depth)}{item.name}</option>)}</select></label><label><span>岗位</span><input name="jobTitle" maxLength={100} /></label><label><span>联系电话</span><input name="phone" maxLength={50} /></label><label><span>邮箱（用于开通账号）</span><input name="email" type="email" maxLength={254} placeholder="员工本人邮箱" /></label>{data.employeeFields.map(field => <label key={field.id} className={field.dataType === "multi_select" ? "wide" : ""}><span>{field.label}{field.required ? " *" : ""}</span>{customFieldInput(field, null, "custom__")}</label>)}<label className="wide"><span>原系统权限说明</span><textarea name="permissionProposal" rows={3} maxLength={2000} placeholder="仅作为管理员确认依据，不会自动开通权限" /></label></>}</div>
+      {dialog === "department" ? <CustomFieldValuesEditor {...departmentFields} onRetry={departmentFields.retry} prefix="custom__" />
+        : canManageCustomFields && <FieldSetupButton companyId={companyId} entityType="employee" onChanged={() => void load()} />}
+      {formError && <p className="form-error" role="alert">{formError}</p>}<div className="review-actions"><button data-dialog-dismiss type="button" className="secondary-btn" onClick={() => setDialog(null)}>取消</button><button className="primary-btn" disabled={saving || (dialog === "department" && !departmentFields.ready)}>{saving ? "正在保存..." : "保存"}</button></div></form></Dialog>}
     {dialog === "column-settings" && columnDraft && <Dialog title="员工表格列设置" size="large" busy={saving} onClose={cancelColumnSettings}><div className="organization-column-manager">
       <header><div><strong>当前表格列</strong><span>按当前表格宽度，冻结列合计不超过 {allowedFrozenWidth}px</span></div><div>{canManageCustomFields && <button type="button" className="secondary-btn" onClick={() => setShowArchivedFields(current => !current)}>已归档 {archivedFields.length}</button>}<button type="button" className="secondary-btn" onClick={resetColumnLayoutDraft}><RotateCcw size={14} />恢复默认</button></div></header>
       {columnManagerNotice && <div className="organization-column-notice"><CheckCircle2 size={15} />{columnManagerNotice}</div>}
@@ -812,13 +883,14 @@ export function OrganizationPage({ companyId, preferenceOwnerKey, canReadDepartm
         </div>; })}</div>
         {showArchivedFields && <section className="organization-archived-fields"><header><strong>已归档自定义列</strong><span>恢复后原员工字段值会重新显示</span></header>{archivedLoading ? <p>正在加载...</p> : archivedFields.length === 0 ? <p>暂无已归档字段</p> : archivedFields.map(field => <div key={field.id}><span><strong>{field.label}</strong><small>{field.dataType}</small></span><button type="button" disabled={saving} onClick={() => void restoreCustomField(field)}>恢复</button></div>)}</section>}
       </div>
-      <footer><div>{canManageCustomFields && <button type="button" className="secondary-btn" onClick={() => { setCustomFieldType("text"); setFormError(""); setDialog("custom-field"); }}><Plus size={14} />新增自定义列</button>}</div><div><button type="button" data-dialog-dismiss className="secondary-btn" onClick={cancelColumnSettings}>取消</button><button type="button" className="primary-btn" onClick={commitColumnLayout}>确定</button></div></footer>
+      <footer><div>{canManageCustomFields && <button type="button" className="secondary-btn" onClick={() => { setCustomFieldType("text"); setFormError(""); setDialog("custom-field"); }}><Plus size={14} />新增自定义字段</button>}</div><div><button type="button" data-dialog-dismiss className="secondary-btn" onClick={cancelColumnSettings}>取消</button><button type="button" className="primary-btn" onClick={commitColumnLayout}>确定</button></div></footer>
     </div></Dialog>}
-    {dialog === "custom-field" && <Dialog title="新增员工自定义列" busy={saving} onClose={returnToColumnSettings}><form onSubmit={createCustomField}><div className="form-grid"><label className="wide"><span>列标题 *</span><input name="label" required maxLength={100} placeholder="例如：工龄、职级" autoFocus /></label><label><span>字段类型 *</span><select name="dataType" value={customFieldType} onChange={event => setCustomFieldType(event.target.value)}><option value="text">文本</option><option value="number">数字</option><option value="date">日期</option><option value="boolean">是 / 否</option><option value="select">单选</option><option value="multi_select">多选</option></select></label>{["select", "multi_select"].includes(customFieldType) && <label className="wide"><span>可选项 *</span><input name="options" required placeholder="一级, 二级, 三级" /><small className="muted">使用逗号分隔</small></label>}</div>{formError && <p className="form-error" role="alert">{formError}</p>}<div className="review-actions"><button type="button" data-dialog-dismiss className="secondary-btn" onClick={returnToColumnSettings}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "正在添加..." : "添加并显示"}</button></div></form></Dialog>}
+    {dialog === "custom-field" && <Dialog title="新增员工自定义列" busy={saving} onClose={returnToColumnSettings}><form onSubmit={createCustomField}><div className="form-grid"><label className="wide"><span>列标题 *</span><input name="label" required maxLength={100} placeholder="例如：工龄、职级" autoFocus /></label><label><span>字段类型 *</span><select name="dataType" value={customFieldType} onChange={event => setCustomFieldType(event.target.value)}><option value="text">文本</option><option value="number">数字</option><option value="date">日期</option><option value="datetime">日期时间</option><option value="boolean">是 / 否</option><option value="select">单选</option><option value="multi_select">多选</option></select></label><label className="wide" style={{ display: "flex", alignItems: "center", gap: 6 }}><input name="required" type="checkbox" style={{ width: 15, height: 15, minHeight: 15, margin: 0 }}/>必填字段</label>{["select", "multi_select"].includes(customFieldType) && <label className="wide"><span>可选项 *</span><input name="options" required placeholder="一级, 二级, 三级" /><small className="muted">使用逗号分隔</small></label>}</div>{formError && <p className="form-error" role="alert">{formError}</p>}<div className="review-actions"><button type="button" data-dialog-dismiss className="secondary-btn" onClick={returnToColumnSettings}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "正在添加..." : "添加并显示"}</button></div></form></Dialog>}
     {dialog === "rename-custom-field" && renamingField && <Dialog title="修改自定义列标题" busy={saving} onClose={returnToColumnSettings}><form onSubmit={renameCustomField}><div className="form-grid"><label className="wide"><span>列标题 *</span><input name="label" required maxLength={100} defaultValue={renamingField.label} autoFocus /></label></div>{formError && <p className="form-error" role="alert">{formError}</p>}<div className="review-actions"><button type="button" data-dialog-dismiss className="secondary-btn" onClick={returnToColumnSettings}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "正在保存..." : "保存新标题"}</button></div></form></Dialog>}
     {dialog === "delete-custom-field" && deletingField && <Dialog title="归档自定义列" busy={saving} onClose={returnToColumnSettings}><div className="organization-delete-confirm"><AlertCircle size={24} /><div><strong>确认归档“{deletingField.label}”？</strong><span>该列将从员工表格和录入表单中移除，可随时从已归档列表恢复，历史数据和操作记录不会删除。</span></div></div>{formError && <p className="form-error" role="alert">{formError}</p>}<div className="review-actions"><button type="button" data-dialog-dismiss className="secondary-btn" onClick={returnToColumnSettings}>取消</button><button type="button" className="danger-btn" disabled={saving} onClick={() => void deleteCustomField()}><Trash2 size={15} />{saving ? "正在归档..." : "确认归档"}</button></div></Dialog>}
     {accountEmployee && <EmployeeAccountDialog companyId={companyId} employeeId={accountEmployee.id} allowOwner={canAssignOwner} onClose={() => setAccountEmployee(null)} onSaved={() => void load()} />}
-    {dialog === "employee-custom-values" && editingEmployee && <Dialog title={`编辑 ${editingEmployee.name} 的自定义字段`} busy={saving} onClose={() => { setDialog(null); setEditingEmployee(null); }}><form onSubmit={saveEmployeeCustomValues}><div className="form-grid">{data.employeeFields.map(field => <label key={field.id} className={field.dataType === "multi_select" ? "wide" : ""}><span>{field.label}{field.required ? " *" : ""}</span>{customFieldInput(field, editingEmployee.customValues[field.fieldKey], "edit_custom__")}</label>)}</div>{formError && <p className="form-error" role="alert">{formError}</p>}<div className="review-actions"><button data-dialog-dismiss type="button" className="secondary-btn" onClick={() => { setDialog(null); setEditingEmployee(null); }}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "正在保存..." : "保存字段值"}</button></div></form></Dialog>}
+    {dialog === "employee-custom-values" && editingEmployee && <Dialog title={`编辑 ${editingEmployee.name} 的自定义字段`} busy={saving} onClose={() => { setDialog(null); setEditingEmployee(null); }}><form onSubmit={saveEmployeeCustomValues}><div className="form-grid">{data.employeeFields.map(field => <label key={field.id} className={field.dataType === "multi_select" ? "wide" : ""}><span>{field.label}{field.required ? " *" : ""}</span>{customFieldInput(field, editingEmployee.customValues[field.fieldKey], "edit_custom__")}</label>)}</div>{canManageCustomFields && <FieldSetupButton companyId={companyId} entityType="employee" onChanged={() => void load()} />}
+      {formError && <p className="form-error" role="alert">{formError}</p>}<div className="review-actions"><button data-dialog-dismiss type="button" className="secondary-btn" onClick={() => { setDialog(null); setEditingEmployee(null); }}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "正在保存..." : "保存字段值"}</button></div></form></Dialog>}
     {editingDepartment && <OrganizationEditDialog companyId={companyId} department={editingDepartment} departments={data.departments} onClose={() => setEditingDepartment(null)} onSaved={async () => { setFeedback({ tone: "success", message: "部门资料已更新" }); setSelectedDepartment("all"); if (selectedDepartment === "all") await load(); }} />}
     {editingBasicEmployee && <OrganizationEditDialog companyId={companyId} employee={editingBasicEmployee} departments={data.departments} onClose={() => setEditingBasicEmployee(null)} onSaved={async () => { setFeedback({ tone: "success", message: "员工档案已更新；账号权限未改变" }); await load(); }} />}
   </div>;
@@ -991,7 +1063,16 @@ function InventoryWorkspace({ companyId, canCreateWarehouse, canPostAdjustment, 
     <FeedbackBanner value={feedback} /><Tabs value={tab} onChange={setTab} items={[{ key: "balances", label: "实时库存" }, { key: "warehouses", label: "仓库档案", count: data.warehouses.length }, { key: "movements", label: "库存流水" }]} /><LoadState loading={loading} error={error} onRetry={() => void load()} />
     {pendingLedgerTarget && (showForm || editingWarehouse || locked) && <p className="muted" role="status">已收到仓库库存查看请求。请先完成或关闭当前表单，系统会保留表单内容，之后再切换仓库。</p>}
     {tab !== "warehouses" && <InventoryLedgerTable companyId={companyId} mode={tab} refreshToken={ledgerRefresh} targetWarehouseId={ledgerTarget.warehouseId} targetRequestKey={ledgerTarget.requestKey} onOpenInventoryDocument={onOpenInventoryDocument} />}
-    {!loading && !error && tab === "warehouses" && <article className="panel"><div className="data-table-wrap"><table className="data-table"><thead><tr><th>仓库编码</th><th>仓库名称</th><th>类型</th><th>批次管理</th><th>地址</th><th>状态</th></tr></thead><tbody>{data.warehouses.map(item => <tr key={item.id}><td className="mono-cell">{item.code}</td><td><strong>{canCreateWarehouse ? <button type="button" className="button-link" onClick={() => setEditingWarehouse(item)}>{item.name} <Pencil size={13} /></button> : item.name}</strong></td><td>{warehouseTypeLabel(item.warehouseType)}</td><td>{item.batchManaged ? "是" : "否"}</td><td>{item.address || "—"}</td><td>{item.status === "active" ? "正常" : "已归档"}</td></tr>)}{!data.warehouses.length && <EmptyRows text="暂无仓库档案" />}</tbody></table></div></article>}
+    {!loading && !error && tab === "warehouses" && <article className="panel">
+      <ConfigurableDataTable<WarehouseRow> tableId="inventory.warehouses" tableLabel="仓库档案" customEntityType="warehouse" rows={data.warehouses} rowKey="id" empty="暂无仓库档案" columns={[
+        { key: "code", label: "仓库编码", defaultWidth: 136, cellClassName: "mono-cell", render: item => item.code },
+        { key: "name", label: "仓库名称", defaultWidth: 190, requiredVisible: true, render: item => <strong>{canCreateWarehouse ? <button type="button" className="button-link" onClick={() => setEditingWarehouse(item)}>{item.name} <Pencil size={13} /></button> : item.name}</strong> },
+        { key: "type", label: "类型", defaultWidth: 128, render: item => warehouseTypeLabel(item.warehouseType) },
+        { key: "batchManaged", label: "批次管理", defaultWidth: 110, render: item => item.batchManaged ? "是" : "否" },
+        { key: "address", label: "地址", defaultWidth: 245, render: item => item.address || "—" },
+        { key: "status", label: "状态", defaultWidth: 98, render: item => item.status === "active" ? "正常" : "已归档" },
+      ]} />
+    </article>}
     {showForm && <Dialog key={showForm} title={showForm === "warehouse" ? "新建仓库" : "库存调整入账"} busy={locked} onClose={closeInventoryForm}><form onSubmit={submit} noValidate={showForm === "adjustment"}><fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><div className="form-grid">{showForm === "warehouse" ? <><label><span>仓库编码 *</span><input name="code" required maxLength={50} /></label><label><span>仓库名称 *</span><input name="name" required maxLength={150} /></label><label><span>仓库类型</span><select name="warehouseType"><option value="shipping">发货仓</option><option value="returns">退货仓</option><option value="defective">残次仓</option><option value="reserve">备货仓</option><option value="general">普通仓</option></select></label><label><span>批次管理</span><select name="batchManaged"><option value="false">否</option><option value="true">是</option></select></label><label className="wide"><span>地址</span><input name="address" maxLength={500} /></label></> : <>
       <label><span>仓库 *</span><select name="warehouseId" required aria-invalid={Boolean(fieldErrors.warehouseId)} onChange={event => { setAdjustmentWarehouseId(event.currentTarget.value); clearField("warehouseId"); }}><option value="">请选择</option>{data.warehouses.map(item => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}</select>{fieldError("warehouseId")}</label>
       <label className="wide"><span>搜索商品 *</span><div className="button-row"><input value={productQuery} onChange={event => setProductQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void searchInventoryProducts(); } }} maxLength={120} placeholder="输入商品编码、名称、规格或条码" /><button type="button" className="secondary-btn" disabled={productSearchLoading} onClick={() => void searchInventoryProducts()}>{productSearchLoading ? "搜索中..." : "搜索"}</button></div><small className="muted">服务端每次最多返回 100 个匹配商品，不会加载全部商品档案。</small></label>
@@ -1128,50 +1209,6 @@ export function MigrationsPage({ companyId, canCreate, canAnalyze }: ModuleProps
     {showUploadForm && detail && <Dialog title={`登记迁移文件 · ${detail.project.name}`} busy={uploading} onClose={() => setShowUploadForm(false)}><form onSubmit={uploadFile}><div className="form-grid"><label><span>迁移模块 *</span><select name="module" required defaultValue=""><option value="" disabled>请选择模块</option>{uploadModules.map(module => <option key={module} value={module}>{migrationModuleLabel(module)}</option>)}</select></label><label className="wide"><span>文件 *</span><input name="file" type="file" required accept=".csv,.xlsx,.json,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" /></label><div className="wide migration-v2-upload-limit"><AlertCircle size={16} /><span><strong>单个文件最大 20 MiB</strong><small>仅支持 CSV、XLSX、JSON；解析器总计最多 5,000 行、单表 2,000 行、100 列；不支持旧版 XLS、含宏 XLSM、分片上传、断点续传或 10GB 文件。</small></span></div></div>{feedback?.tone === "error" && <FeedbackBanner value={feedback} />}<div className="review-actions"><button data-dialog-dismiss type="button" className="secondary-btn" onClick={() => setShowUploadForm(false)}>取消</button><button className="primary-btn" disabled={uploading}>{uploading ? "正在登记..." : "登记文件"}</button></div></form></Dialog>}
   </div>;
 }
-export function CustomFieldsPage({ companyId, canManage }: ModuleProps & { canManage: boolean }) {
-  const [fields, setFields] = useState<CustomField[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [showForm, setShowForm] = useState(false); const [saving, setSaving] = useState(false); const [feedback, setFeedback] = useState<Feedback>(null);
-  const [fieldDataType, setFieldDataType] = useState("text");
-  const [showArchived, setShowArchived] = useState(false);
-  const [editing, setEditing] = useState<{ field: CustomField; action: "rename" | "archive" | "restore" } | null>(null);
-  const [editError, setEditError] = useState("");
-  const visibleFields = fields.filter(field => showArchived || field.status === "active");
-  const load = useCallback(async () => { setLoading(true); setError(""); try { const payload = await requestJson<{ fields: CustomField[] }>(`/api/custom-fields?companyId=${companyId}&includeArchived=1`); setFields(payload.fields); } catch (reason) { setError(reason instanceof Error ? reason.message : "自定义字段加载失败"); } finally { setLoading(false); } }, [companyId]);
-  useDeferredLoad(load);
-  async function saveDefinition(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); if (!editing || !canManage) return;
-    setSaving(true); setEditError("");
-    const form = new FormData(event.currentTarget);
-    try {
-      await requestJson(`/api/custom-fields/${editing.field.id}`, { method: editing.action === "rename" ? "PUT" : editing.action === "archive" ? "DELETE" : "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-        companyId, revision: editing.field.revision,
-        ...(editing.action === "rename" ? { label: form.get("label"), sortOrder: Number(form.get("sortOrder")) } : { reason: form.get("reason"), ...(editing.action === "restore" ? { action: "restore" } : {}) }),
-      }) });
-      setEditing(null); await load(); setFeedback({ tone: "success", message: "字段定义已更新，历史数据保留" });
-    } catch (reason) { setEditError(reason instanceof Error ? reason.message : "字段更新失败"); }
-    finally { setSaving(false); }
-  }
-  async function createField(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setSaving(true); setFeedback(null);
-    const form = new FormData(event.currentTarget);
-    const dataType = String(form.get("dataType") || "text");
-    const supportsOptions = dataType === "select" || dataType === "multi_select";
-    const options = supportsOptions
-      ? [...new Set(String(form.get("options") || "").split(/[，,]/).map(value => value.trim()).filter(Boolean))]
-      : [];
-    try {
-      await requestJson("/api/custom-fields", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
-        companyId, entityType: form.get("entityType"), fieldKey: form.get("fieldKey"), label: form.get("label"), dataType,
-        required: form.get("required") === "on", searchable: form.get("searchable") === "on",
-        aiAliases: String(form.get("aiAliases") || "").split(/[，,]/).map(value => value.trim()).filter(Boolean),
-        ...(supportsOptions ? { options } : {}),
-      }) });
-      setShowForm(false); setFeedback({ tone: "success", message: "自定义字段已创建，可在 AI 字段映射中使用" }); await load();
-    } catch (reason) { setFeedback({ tone: "error", message: reason instanceof Error ? reason.message : "创建失败" }); }
-    finally { setSaving(false); }
-  }
-return <div className="page-stack"><ModuleTitle eyebrow="数据中心" title="自定义字段" action={canManage && <button className="primary-btn" onClick={() => { setFieldDataType("text"); setShowForm(true); }}><Plus size={16} />新建字段</button>} /><FeedbackBanner value={feedback} /><label className="organization-descendants"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)} />显示已归档字段</label><LoadState loading={loading} error={error} onRetry={() => void load()} />{!loading && !error && <article className="panel"><div className="data-table-wrap"><table className="data-table"><thead><tr><th>适用对象</th><th>字段键</th><th>显示名称</th><th>类型</th><th>必填</th><th>搜索索引规划</th><th>AI 导入别名</th><th>状态</th>{canManage && <th>操作</th>}</tr></thead><tbody>{visibleFields.map(item => <tr key={item.id}><td>{entityLabel(item.entityType)}</td><td className="mono-cell">{item.fieldKey}</td><td><strong>{item.label}</strong></td><td>{dataTypeLabel(item.dataType)}</td><td>{item.required ? "是" : "否"}</td><td>{item.searchable ? "已预留" : "未预留"}</td><td>{item.aiAliases.join("、") || "—"}</td><td>{item.status === "active" ? "启用" : "已归档"}</td>{canManage && <td><div className="button-row">{item.status === "active" && <button type="button" className="button-link" onClick={() => { setEditError(""); setEditing({ field: item, action: "rename" }); }}>修改标题/排序</button>}<button type="button" className="button-link" onClick={() => { setEditError(""); setEditing({ field: item, action: item.status === "active" ? "archive" : "restore" }); }}>{item.status === "active" ? "归档" : "恢复"}</button></div></td>}</tr>)}{!visibleFields.length && <EmptyRows text="暂无自定义字段" />}</tbody></table></div></article>}{showForm && <Dialog title="新建自定义字段" busy={saving} onClose={() => setShowForm(false)}><form onSubmit={createField}><div className="form-grid"><label><span>适用对象 *</span><select name="entityType" required defaultValue="customer"><option value="customer_group">客户公司</option><option value="customer">采购主体</option><option value="customer_org_unit">客户部门</option><option value="supplier">供应商</option><option value="product">商品</option><option value="product_category">商品分类</option><option value="product_brand">商品品牌</option><option value="order">订单</option><option value="order_item">订单明细</option><option value="company_department">本公司部门</option><option value="employee">员工</option><option value="warehouse">仓库</option><option value="warehouse_location">仓储位置</option><option value="inventory_document">库存单据</option><option value="inventory_document_line">库存单据明细</option></select></label><label><span>字段键（可留空自动生成）</span><input name="fieldKey" pattern="[a-z][a-z0-9_]{0,63}" placeholder="例如 factory_code" /></label><label><span>显示名称 *</span><input name="label" required maxLength={100} /></label><label><span>数据类型 *</span><select name="dataType" value={fieldDataType} onChange={event => setFieldDataType(event.target.value)}><option value="text">文本</option><option value="number">数字</option><option value="date">日期</option><option value="datetime">日期时间</option><option value="boolean">是/否</option><option value="select">单选</option><option value="multi_select">多选</option></select></label>{(fieldDataType === "select" || fieldDataType === "multi_select") && <label className="wide"><span>可选项 *</span><input name="options" required maxLength={4000} placeholder="待确认, 已确认, 已归档" /><small className="muted">使用中文或英文逗号分隔；保存时会去空格和重复项。</small></label>}<label className="wide"><span>AI 导入别名</span><input name="aiAliases" maxLength={1000} placeholder="厂编, 原系统厂商编码" /></label><label><input type="checkbox" name="required" /> 必填字段</label><label className="wide"><span><input type="checkbox" name="searchable" /> 预留搜索索引</span><small className="muted">当前用于字段定义，搜索索引功能尚未启用。</small></label></div>{feedback?.tone === "error" && <FeedbackBanner value={feedback} />}<div className="review-actions"><button data-dialog-dismiss type="button" className="secondary-btn" onClick={() => setShowForm(false)}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "正在创建..." : "创建字段"}</button></div></form></Dialog>}{editing && <Dialog key={`${editing.action}:${editing.field.id}`} title={editing.action === "rename" ? "修改字段标题和顺序" : editing.action === "archive" ? "归档字段" : "恢复字段"} busy={saving} onClose={() => setEditing(null)}><form onSubmit={saveDefinition}><fieldset className="settings-fieldset" disabled={saving}><p>{entityLabel(editing.field.entityType)} · {editing.field.label}</p>{editing.action === "rename" ? <div className="form-grid"><label><span>显示名称 *</span><input name="label" required maxLength={100} defaultValue={editing.field.label} /></label><label><span>排列顺序 *</span><input name="sortOrder" type="number" min="0" max="1000000" step="1" required defaultValue={editing.field.sortOrder} /></label></div> : <><p className="muted">归档只隐藏字段，已保存的字段值不会删除。恢复后历史值会重新显示。</p><label><span>操作原因 *</span><textarea name="reason" required minLength={4} maxLength={500} rows={3} /></label></>}</fieldset>{editError && <p className="form-error" role="alert">{editError}</p>}<div className="review-actions"><button type="button" data-dialog-dismiss className="secondary-btn" disabled={saving} onClick={() => setEditing(null)}>取消</button><button className="primary-btn" disabled={saving}>{saving ? "保存中…" : "确认保存"}</button></div></form></Dialog>}</div>;
-}
-
 function warehouseTypeLabel(value: string) {
   const labels: Record<string, string> = { shipping: "发货仓", returns: "退货仓", defective: "残次仓", reserve: "备货仓", general: "普通仓" };
   return labels[value] || "其他仓";
@@ -1192,14 +1229,4 @@ function migrationIssueTone(value: string) { return value === "blocking" || valu
 function migrationStatus(status: string) {
   const labels: Record<string, string> = { draft: "草稿", uploading: "等待分析", analyzing: "分析中", review: "待确认", validating: "校验中", ready: "分析完成", committing: "历史处理中", committed: "历史已完成", failed: "失败", cancelled: "已取消" };
   return labels[status] || status;
-}
-
-function entityLabel(value: string) {
-  const labels: Record<string, string> = { customer_group: "客户公司", customer: "采购主体", customer_org_unit: "客户部门", supplier: "供应商", product: "商品", product_category: "商品分类", product_brand: "商品品牌", inventory_document_line: "库存单据明细", order: "订单", order_item: "订单明细", company_department: "本公司部门", employee: "员工", warehouse: "仓库", warehouse_location: "仓储位置", inventory_document: "库存单据" };
-  return labels[value] || value;
-}
-
-function dataTypeLabel(value: string) {
-  const labels: Record<string, string> = { text: "文本", number: "数字", date: "日期", datetime: "日期时间", boolean: "是/否", select: "单选", multi_select: "多选" };
-  return labels[value] || value;
 }

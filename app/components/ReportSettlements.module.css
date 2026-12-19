@@ -1,0 +1,10 @@
+.total { text-align:right; min-width:0; font-variant-numeric:tabular-nums }
+.total span, .columns h3 span, .note { font-size:12px; color:var(--muted); font-weight:400 }
+.total strong { font-size:18px; overflow-wrap:anywhere }
+.columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr)); gap:16px 28px; margin-bottom:12px }
+.columns h3 { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px; font-size:13px; padding:9px 12px; background:var(--paper) }
+.columns dl, .columns dd, .columns h3 { margin:0 }
+.columns dl > div { display:flex; align-items:baseline; justify-content:space-between; gap:8px; border-bottom:1px solid var(--line); font-size:13px; padding:8px 12px }
+.columns dt { flex-shrink:0 }
+.columns dd { font-variant-numeric:tabular-nums; text-align:right; font-weight:600; overflow-wrap:anywhere }
+.note { margin:0; line-height:1.7 }

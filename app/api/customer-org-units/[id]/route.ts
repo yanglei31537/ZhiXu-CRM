@@ -1,3 +1,4 @@
+import { updateCustomerFields } from "../../../../lib/customer-custom-values";
 import { ensureDatabase, jsonError } from "../../../../db/runtime";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../lib/auth";
 import { correctionReason, isCustomerOrgUnitType, loadOrgUnitPath, optionalPositiveInteger, positiveInteger } from "../../../../lib/customer-organization";
@@ -35,7 +36,6 @@ export async function PUT(request: Request, context: RouteContext) {
     const before = unitSnapshot(existing);
     const after = { ...before, parentId, code, name, unitType, sortOrder };
     const changedFields = Object.keys(after).filter(field => before[field as keyof typeof before] !== after[field as keyof typeof after]);
-    if (!changedFields.length) return Response.json({ error: "部门资料没有发生变化" }, { status: 400 });
     const outcome = await db.transaction(async transaction => {
       const locked = await transaction.prepare("SELECT * FROM customer_org_units WHERE id=? AND company_id=? FOR UPDATE")
         .bind(id, companyId).first<Record<string, unknown>>();
@@ -70,9 +70,10 @@ export async function PUT(request: Request, context: RouteContext) {
       const duplicate = await transaction.prepare("SELECT id FROM customer_org_units WHERE company_id=? AND customer_id=? AND code=? AND id<>?")
         .bind(companyId, customerId, code, id).first();
       if (duplicate) return "duplicate" as const;
-      const updated = await transaction.prepare(`UPDATE customer_org_units SET parent_id=?,code=?,name=?,unit_type=?,sort_order=?,
+      const customValues = await updateCustomerFields(transaction, companyId, "customer_org_unit", locked.custom_values, payload.customValues, changedFields);
+      const updated = await transaction.prepare(`UPDATE customer_org_units SET parent_id=?,code=?,name=?,unit_type=?,sort_order=?,custom_values=?::jsonb,
         revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=? AND revision=? RETURNING revision`)
-        .bind(parentId, code, name, unitType, sortOrder, id, companyId, revision).first<{ revision: number }>();
+        .bind(parentId, code, name, unitType, sortOrder, customValues, id, companyId, revision).first<{ revision: number }>();
       if (!updated) return "conflict" as const;
       await transaction.prepare("INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)")
         .bind(companyId, auth.user.id, auth.user.displayName, "correct", "customer_org_unit", String(id), JSON.stringify({ reason, changedFields, before, after, previousRevision: revision, nextRevision: Number(updated.revision), groupId, customerId })).run();

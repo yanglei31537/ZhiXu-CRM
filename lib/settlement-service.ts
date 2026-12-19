@@ -103,7 +103,7 @@ export async function getSettlementBill(db: Db, companyId: number, id: number) {
 
 function mapBill(row: Row) { return { id: Number(row.id), billNumber: String(row.bill_number), direction: String(row.direction), sourceType: String(row.source_type),
   sourceInventoryDocumentId: row.source_inventory_document_id == null ? null : Number(row.source_inventory_document_id),
-  sourceId: Number(row.order_id ?? row.purchase_receipt_id), sourceNumber: String(row.source_number), partyName: String(row.party_name), businessDate: String(row.business_date), dueDate: row.due_date ? String(row.due_date) : null,
+  sourceId: Number(row.order_id ?? row.purchase_receipt_id ?? row.module_record_id), sourceNumber: String(row.source_number), partyName: String(row.party_name), businessDate: String(row.business_date), dueDate: row.due_date ? String(row.due_date) : null,
   amount: String(row.amount), creditAmount: String(row.credit_amount), netAmount: String(row.net_amount), refundDueAmount: String(row.refund_due_amount),
   paidAmount: String(row.paid_amount), remainingAmount: String(row.remaining_amount), status: String(row.display_status), revision: Number(row.revision),
   notes: String(row.notes ?? ""), cancelReason: String(row.cancel_reason ?? ""), createdBy: String(row.created_by), createdAt: String(row.created_at) }; }
@@ -141,7 +141,14 @@ export async function mutateSettlements(db: Db, companyId: number, actor: Actor,
           throw new AuthError("这是期初未结余额，请从原订单的期初往来中撤销更正，保留完整迁移记录", 409, "opening_use_void_workflow");
         }
         // Lock the original business source too, serializing against order corrections/cancellation.
-        await lockSource(tx, companyId, String(bill.source_type), Number(bill.order_id ?? bill.purchase_receipt_id));
+        if (bill.source_type === "module_record") {
+          const record = await tx.prepare(`SELECT id FROM custom_module_records
+            WHERE company_id=? AND id=? AND status='posted' AND mode=? AND amount=?::numeric FOR UPDATE`)
+            .bind(companyId, Number(bill.module_record_id), String(bill.direction), String(bill.amount)).first();
+          if (!record) throw new AuthError("自定义功能来源与账单不一致，请核对", 409, "settlement_source_invalid");
+        } else {
+          await lockSource(tx, companyId, String(bill.source_type), Number(bill.order_id ?? bill.purchase_receipt_id));
+        }
         if (action === "cancel_bill") await cancelBill(tx, companyId, actor, bill, payload);
         else paymentId = await postPayment(tx, companyId, actor, bill, payload, action);
       }
@@ -279,6 +286,12 @@ async function cancelBill(tx: Db, companyId: number, actor: Actor, bill: Row, pa
   await tx.prepare("UPDATE settlement_bills SET status='cancelled',cancel_reason=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=?")
     .bind(reason, Number(bill.id), companyId).run();
   if (bill.order_id) await syncOrderPaymentStatus(tx, companyId, Number(bill.order_id));
+  if (bill.source_type === "module_record") {
+    const record = await tx.prepare("UPDATE custom_module_records SET status='void',updated_at=now() WHERE company_id=? AND id=? AND status='posted' RETURNING id")
+      .bind(companyId, Number(bill.module_record_id)).first<{ id: number }>();
+    if (!record) throw new AuthError("自定义功能记录已更新，请刷新后重试", 409, "settlement_source_invalid");
+    await audit(tx, companyId, actor, "cancel_bill", "custom_module_record", record.id, { reason, billId: bill.id, status: "void" });
+  }
   await audit(tx, companyId, actor, "cancel_bill", "settlement_bill", Number(bill.id), { reason, previousRevision: bill.revision });
 }
 

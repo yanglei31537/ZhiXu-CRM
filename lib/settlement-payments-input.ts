@@ -31,7 +31,7 @@ export function parseSettlementPaymentsQuery(params: URLSearchParams, exporting 
     status: choice(params, "status", ["active", "reversed"]),
     accountId: params.has("accountId") ? identifier(params.get("accountId"), "资金账户") : null,
     billId: params.has("billId") ? identifier(params.get("billId"), "往来账单") : null,
-    sourceType: choice(params, "sourceType", ["sales_order", "purchase_receipt"]),
+    sourceType: choice(params, "sourceType", ["sales_order", "purchase_receipt", "module_record"]),
     sourceId: params.has("sourceId") ? identifier(params.get("sourceId"), "来源单据") : null,
   };
   if (filters.sourceId && !filters.sourceType) invalid("按来源ID筛选时必须选择来源单据类型");

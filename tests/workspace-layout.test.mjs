@@ -114,10 +114,10 @@ test('多窗口不以 iframe 或条件卸载来伪装，保留会话状态且业
   assert.match(app, /standalone && !isSectionAllowed\(standaloneModule as Section, can, canAny\)/);
   assert.match(app, /session\.user\.id !== scope\.userId/);
   assert.match(app, /company\.id === scope\.companyId && company\.status === "active"/);
-  assert.match(app,/items: group.items.filter\(item => isSectionAllowed/);
-  assert.match(manager, /const key = protocol\.desktopWindowName\(scope, target\.module\);\s+const existing = business\.get\(key\)/);
+  assert.match(app,/const items = group\.items\.filter\(item => isSectionAllowed\(item\.id, can, canAny\)/);
+  assert.match(manager, /const key = protocol\.desktopWindowName\(scope, target\.module, target\.id\);\s+const existing = business\.get\(key\)/);
   assert.match(manager, /focus\(existing\.window\);\s+return \{ opened: true \}/);
-  assert.match(browser, /window\.open\('', desktopWindowName\(request, request\.target\.module\)/);
+  assert.match(browser, /window\.open\('', desktopWindowName\(request, request\.target\.module, request\.target\.id\)/);
   assert.doesNotMatch(ui + native,/<iframe|dangerouslySetInnerHTML/);
   assert.match(native, /dirtyForms/); assert.match(native, /window\.confirm/);
   const names = new Set();

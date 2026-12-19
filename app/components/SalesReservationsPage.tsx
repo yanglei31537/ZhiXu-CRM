@@ -1,4 +1,5 @@
 "use client";
+import { BusinessFields, businessFieldPayload } from "./BusinessFields";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Plus, RefreshCw, Search } from "lucide-react";
@@ -188,7 +189,7 @@ function ReservationsWorkspace({ companyId, currentUserId, permissions, selected
     <PendingOperationRecoveryNotice recovery={recovery} busy={dialogBusy} onOpenTarget={target => { if (target.kind === "order") navigate({ module: "sales-fulfillment", id: target.id }); }} />
     <ErrorBox>{notice || data.error}</ErrorBox>
     <article className={styles.panel}><form className={styles.filters} onSubmit={event => { event.preventDefault(); setQ(query.trim()); setPage(1); }}><input aria-label="搜索预占" value={query} maxLength={120} placeholder="订单号、客户、商品、仓库或批次" onChange={event => setQuery(event.target.value)} /><select aria-label="预占状态" value={status} onChange={event => { setStatus(event.target.value as SalesReservationFilters["status"]); setPage(1); }}><option value="">全部状态</option>{statuses.map(value => <option key={value} value={value}>{SALES_RESERVATION_STATUS_LABELS[value]}</option>)}</select><button type="submit" className="secondary-btn"><Search size={14} />搜索</button>{orderId && <button type="button" className="secondary-btn" onClick={() => { setOrderId(null); setPage(1); }}>清除订单范围 #{orderId}</button>}</form>
-      <ConfigurableDataTable<SalesReservation> tableId="sales-reservations.list" tableLabel="销售库存预占" rows={data.data?.rows ?? []} rowKey="id" loading={data.loading} empty={data.loading ? "正在读取预占记录…" : "暂无符合条件的预占记录"} columns={[
+      <ConfigurableDataTable<SalesReservation> customEntityType="reservation" tableId="sales-reservations.list" tableLabel="销售库存预占" rows={data.data?.rows ?? []} rowKey="id" loading={data.loading} empty={data.loading ? "正在读取预占记录…" : "暂无符合条件的预占记录"} columns={[
         { key: "id", label: "预占编号", defaultWidth: 110, requiredVisible: true, render: row => <button type="button" className={styles.link} onClick={() => open({ kind: "detail", id: row.id })}>#{row.id}</button> },
         { key: "order", label: "销售订单", defaultWidth: 175, render: row => row.orderNumber }, { key: "customer", label: "客户", defaultWidth: 180, render: row => row.customerName },
         { key: "product", label: "原商品 / 单位", defaultWidth: 220, render: row => <>{row.productCode} · {row.productName}<small>{row.unit}</small></> }, { key: "warehouse", label: "仓库 / 批次", defaultWidth: 180, render: row => <>{row.warehouseName}<small>{row.batchNumber || "无批次"}</small></> },
@@ -256,7 +257,7 @@ function ReservationMutationDialog({ companyId, actorId, mode, sourceId, canWrit
         const normalized = checkedQuantity(quantity, max), note = reason.trim();
         if (note.length < 4 || note.length > 500) throw new Error("操作原因须为 4–500 个字符");
         if (!confirmed) throw new Error(mode === "reserve" ? "请确认这次预占的订单、仓库和批次数量" : "请确认只释放预占，不撤销原订单或出库");
-        const payload: MutationPayload = { companyId, action: mode === "reserve" ? "reserve_stock" : "release_stock", requestId: "", id: data.detail.order.id, revision: data.detail.order.revision, reason: note,
+        const payload: MutationPayload = { ...(mode==="reserve"?businessFieldPayload(event.currentTarget):{}), companyId, action: mode === "reserve" ? "reserve_stock" : "release_stock", requestId: "", id: data.detail.order.id, revision: data.detail.order.revision, reason: note,
           ...(mode === "reserve" ? { warehouseId: stock!.warehouseId } : {}), lines: mode === "reserve" ? [{ orderItemId: line!.id, quantity: normalized, batchNumber: stock!.batchNumber }] : [{ reservationId: data.reservation!.id, quantity: normalized }] };
         const signature = JSON.stringify(payload);
         payload.requestId = attempt?.signature === signature ? attempt.payload.requestId : crypto.randomUUID();
@@ -290,6 +291,7 @@ function ReservationMutationDialog({ companyId, actorId, mode, sourceId, canWrit
     {!done && <form noValidate onSubmit={submit}>
       <fieldset disabled={locked || context.loading || !canWrite || !data} className={styles.form}>
         <div className={styles.note}>订单：{order?.orderNumber ?? "读取中"} · 版本 {order?.revision ?? "—"}。数量以实际提交时服务器校验为准。</div>
+        {mode==="reserve" && <BusinessFields companyId={companyId} entityType="reservation"/>}
         {mode === "reserve" ? <><label>订单商品行<select aria-label="订单商品行" value={lineId} onChange={event => safeEdit(() => { setLineId(event.target.value); setBalanceId(""); setQuantity(""); setConfirmed(false); })}><option value="">请选择订单商品</option>{order?.lines.map((entry, index) => <option key={entry.id} value={entry.id} disabled={!reserveLineAllowed(entry)}>{index + 1}. {entry.productCode} {entry.productName} / {entry.unit}{reserveLineAllowed(entry) ? ` · 可预占 ${reservationQuantityString(lineCapacity(entry))}` : " · 未关联、停用、单位不符或无余量"}</option>)}</select></label>
           <label>预占仓库<select aria-label="预占仓库" value={warehouseId} onChange={event => safeEdit(() => { setWarehouseId(event.target.value); setBalanceId(""); setQuantity(""); setConfirmed(false); })}><option value="">请选择仓库</option>{data?.detail.options.warehouses.map(warehouse => <option key={warehouse.id} value={warehouse.id}>{warehouse.code} · {warehouse.name}</option>)}</select></label>
           <label>实际库存批次<select aria-label="实际库存批次" value={balanceId} onChange={event => safeEdit(() => { setBalanceId(event.target.value); setQuantity(""); setConfirmed(false); })}><option value="">请选择实际库存</option>{data?.detail.stock.filter(entry => entry.productId === line?.productId && String(entry.warehouseId) === warehouseId).map(entry => <option key={entry.balanceId} value={entry.balanceId} disabled={available(entry) <= zero}>{entry.batchNumber || "无批次"} · 可用 {entry.availableQuantity}</option>)}</select></label>{line && <p className={styles.note}>当前商品：{line.linkedProductName} / {line.linkedProductUnit}；本订单行尚未发货 {line.remainingQuantity}，已预占 {line.reservedQuantity}。</p>}</> : <div className={styles.note}>原预占 #{data?.reservation?.id}：{data?.reservation?.productName} / {data?.reservation?.unit}；{data?.reservation?.warehouseName} / {data?.reservation?.batchNumber || "无批次"}。释放不撤单、不退货、不生成财务事件。</div>}

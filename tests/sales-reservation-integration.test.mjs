@@ -64,6 +64,12 @@ function routeHarness(denied = "", originDenied = false) {
     "../../../lib/auth": { requireMutationOrigin: () => { calls.push("origin"); if (originDenied) throw new AuthError("origin", 403, "invalid_origin"); },
       requireCompanyPermission: async (_request, companyId, permission) => { calls.push(permission); assert.equal(companyId, 7); if (permission === denied) throw new AuthError("denied", 403, "permission_denied"); return { user: { id: 5, displayName: "测试" } }; } },
     "../../../lib/enterprise-api-security": security,
+    "../../../lib/business-fields": { mutateWithFields: async (db, companyId, entity, payload, key, run) => {
+      assert.equal(companyId, 7);
+      assert.equal(entity, payload.action === "reserve_stock" ? "reservation" : null);
+      assert.equal(key, "reservations");
+      return run(db, payload);
+    } },
     "../../../lib/sales-fulfillment-service": { mutateSalesFulfillment: async (_db, companyId, actor, payload) => { calls.push("mutation"); assert.equal(companyId, 7); assert.equal(actor.id, 5); return { action: payload.action }; } },
   };
   vm.runInNewContext(ts.transpileModule(routeSource, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText,

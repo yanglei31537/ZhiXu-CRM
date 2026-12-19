@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useSyncExternalStore } from "react";
-import type {} from "../../lib/desktop-window";
+import { openWorkspaceHome } from "../../lib/desktop-window";
 import "./DesktopChrome.css";
 
 function supportsWindowChrome() {
@@ -45,8 +45,11 @@ export default function DesktopChrome() {
   if (!enabled) return null;
   return <header className="desktop-chrome" aria-label="智序桌面标题栏">
     <div className="desktop-chrome-drag-region">
-      <span className="desktop-chrome-icon" aria-hidden="true" />
-      <strong className="desktop-chrome-brand">智序<span> CRM</span></strong>
+      <button type="button" className="desktop-chrome-home" title="返回工作台" aria-label="智序，返回工作台"
+        onClick={() => void openWorkspaceHome().then(result => { if (!result.opened) window.alert(result.reason); })}>
+        <span className="desktop-chrome-icon" aria-hidden="true" />
+        <strong className="desktop-chrome-brand">智序<span> CRM</span></strong>
+      </button>
       {title && <><span className="desktop-chrome-divider" aria-hidden="true" /><span className="desktop-chrome-title" title={title}>{title}</span></>}
     </div>
   </header>;

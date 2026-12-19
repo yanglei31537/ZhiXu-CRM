@@ -9,7 +9,7 @@ const net = `CASE b.direction WHEN 'receivable' THEN ${settlementSignedSql} ELSE
 const income = "((b.direction='receivable' AND p.event_type IN ('payment','reversal')) OR (b.direction='payable' AND p.event_type IN ('refund','refund_reversal')))";
 // Reuse the authoritative signed cash-event formula. Credits are not joined here.
 const EVENTS = `SELECT p.id,p.company_id,p.bill_id,p.account_id,p.event_type,p.amount,p.business_date,p.reference,p.notes,p.reason,p.reversal_of_id,p.created_by_user_id,p.created_at,
-  b.bill_number,b.direction,b.source_type,COALESCE(b.order_id,b.purchase_receipt_id) AS source_id,b.source_number,b.party_name,
+  b.bill_number,b.direction,b.source_type,COALESCE(b.order_id,b.purchase_receipt_id,b.module_record_id) AS source_id,b.source_number,b.party_name,
   r.inventory_document_id AS source_inventory_document_id,
   a.code AS account_code,a.name AS account_name,a.account_type,a.status AS account_status,a.currency,u.display_name AS created_by,
   CASE WHEN ${income} THEN 'inflow' ELSE 'outflow' END AS cash_direction,
@@ -69,7 +69,10 @@ async function checkScope(tx: PostgresDatabase, input: SettlementPaymentsQuery) 
     if (!scope) throw new AuthError(`${label}不存在或不属于当前公司`, 404, "settlement_payments_scope_not_found");
     if (table === "settlement_bills") billRevision = Number(scope.revision);
   }
-  if (input.filters.sourceId) {
+  if (input.filters.sourceId && input.filters.sourceType === "module_record") {
+    if (!await tx.prepare("SELECT id FROM settlement_bills WHERE company_id=? AND module_record_id=?").bind(input.companyId, input.filters.sourceId).first())
+      throw new AuthError("来源单据不存在或不属于当前公司", 404, "settlement_payments_scope_not_found");
+  } else if (input.filters.sourceId) {
     const table = input.filters.sourceType === "sales_order" ? "orders" : "purchase_receipts";
     if (!await tx.prepare(`SELECT id FROM ${table} WHERE company_id=? AND id=?`).bind(input.companyId, input.filters.sourceId).first()) throw new AuthError("来源单据不存在或不属于当前公司", 404, "settlement_payments_scope_not_found");
   }

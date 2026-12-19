@@ -82,7 +82,8 @@ test("shared table owns horizontal scrolling and does not grow its parent or shr
 
 test("empty/loading message stays inside the visible viewport even when configured columns are wider", async () => {
   const css = await stylesheet("ConfigurableDataTable"), content = declarations(css, ".emptyContent");
-  assert.equal(content.position, "sticky"); assert.equal(content.left, "0"); assert.equal(content["max-width"], "100%");
+  assert.equal(content.position, "sticky"); assert.equal(content.left, "0"); assert.equal(content["max-width"], "min(100%, 100cqw)");
+  assert.equal(declarations(css, ".viewport")["container-type"], "inline-size");
   assert.equal(declarations(css, ".table .empty").padding, "0");
   const source = await readFile(new URL("ConfigurableDataTable.tsx", components), "utf8");
   assert.match(source, /className=\{styles\.emptyContent\} style=\{\{ width: Math\.min\(derived\.tableWidth, viewportWidth \|\| derived\.tableWidth\) \}\} role="status"/);

@@ -26,6 +26,8 @@ function hooks(fetch = async () => { throw new Error("unexpected fetch"); }) {
   };
   const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": business, "../../lib/quotation-input": inputs,
     "./PurchasingPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) },
+    "./CustomFieldValuesEditor": { default: Symbol("custom fields"), useCustomFieldDefinitions: () => ({ fields:[], ready:true }) },
+    "./InlineFieldSettings": { FieldSetupButton: Symbol("add field") },
     "./ConfigurableDataTable": { default: Symbol("configurable table") },
     "./QuotationOutputActions": { default: Symbol("quotation output actions") },
     "./GuardedModalLayer": { default: Symbol("guarded modal"), notifyWorkspaceFormSaved(form) { form.savedEvents = (form.savedEvents ?? 0) + 1; } },

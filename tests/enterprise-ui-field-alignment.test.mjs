@@ -9,10 +9,10 @@ test("supplier UI captures aligned fields without exposing bank account values",
   const productsStart = page.indexOf("export function ProductsPage");
   const productsEnd = page.indexOf("export function OrganizationPage", productsStart);
   const products = page.slice(productsStart, productsEnd);
-  const tableStart = products.indexOf('{tab === "suppliers" && <div className="data-table-wrap">');
-  const tableEnd = products.indexOf("</table>", tableStart);
+  const tableStart = products.indexOf('tableId="catalog.suppliers"');
+  const tableEnd = products.indexOf("]} />", tableStart);
   assert.ok(tableStart >= 0 && tableEnd > tableStart, "supplier table must be present");
-  const supplierTable = products.slice(tableStart, tableEnd + "</table>".length);
+  const supplierTable = products.slice(tableStart, tableEnd);
 
   for (const name of ["shortName", "bankName", "bankAccount", "purchasingDepartment", "purchaserName", "settlementMethod"]) {
     assert.match(products, new RegExp(`name=\\"${name}\\"`), `${name} supplier input is missing`);
@@ -39,22 +39,17 @@ test("warehouse types are rendered with Chinese business labels", async () => {
   for (const [value, label] of [["shipping", "发货仓"], ["returns", "退货仓"], ["defective", "残次仓"], ["reserve", "备货仓"], ["general", "普通仓"]]) {
     assert.match(page, new RegExp(`${value}: \\"${label}\\"`));
   }
-  assert.match(page, /<td>\{warehouseTypeLabel\(item\.warehouseType\)\}<\/td>/);
-  assert.doesNotMatch(page, /<td>\{item\.warehouseType \|\| "普通仓"\}<\/td>/);
+  assert.match(page, /render: item => warehouseTypeLabel\(item\.warehouseType\)/);
+  assert.doesNotMatch(page, /render: item => item\.warehouseType \|\| "普通仓"/);
 });
 
 test("select custom fields send normalized options only for option types", async () => {
-  const page = await source("app/components/EnterpriseModulePages.tsx");
-  const start = page.indexOf("export function CustomFieldsPage");
-  const end = page.indexOf("function warehouseTypeLabel", start);
-  const customFields = page.slice(start, end);
-
-  assert.match(customFields, /useState\("text"\)/);
-  assert.match(customFields, /value=\{fieldDataType\} onChange=\{event => setFieldDataType\(event\.target\.value\)\}/);
-  assert.match(customFields, /fieldDataType === "select" \|\| fieldDataType === "multi_select"/);
-  assert.match(customFields, /name="options" required/);
-  assert.ok(customFields.includes('.split(/[，,]/)'));
-  assert.match(customFields, /\.\.\.\(supportsOptions \? \{ options \} : \{\}\)/);
+  const customFields = await source("app/components/InlineFieldSettings.tsx");
+  assert.match(customFields,/useState\("text"\)/);
+  assert.match(customFields,/value=\{dataType\} onChange=\{e=>setType\(e.target.value\)\}/);
+  assert.match(customFields,/name="options" readOnly=\{!!edit\} required/);
+  assert.ok(customFields.includes('new Set(options.split(/[，,]/).map(v=>v.trim()).filter(Boolean))'));
+  assert.ok(customFields.includes('...(["select","multi_select"].includes(dataType)?{options:choices}:{})'));
   assert.doesNotMatch(customFields, /options:\s*\[\]/);
 });
 

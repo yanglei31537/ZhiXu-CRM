@@ -49,7 +49,8 @@ test("unchanged network retries reuse request ID, edits change it, and in-flight
   const changed = mutation.submit({ action: "approve", id: 1, revision: 2 }); assert.notEqual(calls[2].requestId, calls[1].requestId); pending[2].resolve({ transfer: { id: 1 } }); await changed;
 });
 const dependencies = { react: React, "react/jsx-runtime": jsx, "lucide-react": icons, "../../lib/business-date": dates, "../../lib/production-ui": quantities, "../../lib/inventory-transfer-ui": helpers, "../../lib/inventory-source-navigation": navigation,
-  "./ConfigurableDataTable": { default: ({ empty }) => React.createElement("div", null, empty) },
+  "./BusinessFields": { BusinessFields: ({ companyId, entityType }) => React.createElement("span", { "data-entity": `${companyId}/${entityType}` }), BusinessValues: () => null, businessFieldPayload: form => form?.payload ?? {} },
+    "./ConfigurableDataTable": { default: ({ empty }) => React.createElement("div", null, empty) },
   "./ModalLayer": { default: ({ children, ...props }) => React.createElement("div", props, children) },
   "./useDialogDismissGuard": { useDialogDismissGuard: ({ onClose }) => ({ requestClose: onClose, captureProps: {} }) },
   "./InventoryTransfersPage.module.css": { default: new Proxy({}, { get: (_, key) => String(key) }) } };
@@ -58,6 +59,10 @@ vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.Sc
   exports, crypto: webcrypto, document: { body: {} }, require: name => { assert.ok(name in dependencies, `unexpected dependency ${name}`); return dependencies[name]; },
 });
 const render = (component, props) => renderToStaticMarkup(React.createElement(component, props));
+test("new transfer mounts custom fields scoped to its company and transfer type", () => {
+  const html = render(exports.internal.CreateForm, { companyId: 7, options: { warehouses: [] }, onClose() {}, onSaved() {} });
+  assert.match(html, /data-entity="7\/transfer"/);
+});
 const transfer = { id: 1, documentId: 2, transferNumber: "TR-01", sourceWarehouseName: "源仓", targetWarehouseName: "目标仓", businessDate: "2026-01-02", status: "posted", revision: 2, reason: "仓库补货调拨", createdBy: "审核人", approvedBy: "审核人", lines: [{ id: 1, productId: 1, productCode: "P1", productName: "商品", unit: "个", quantity: "1.000000", sourceBatchNumber: "B1", targetBatchNumber: "D1", unitCost: "2.000000", stockCostAmount: "2.000000000000", valuationRoundingDifference: "0.000001000000" }] };
 test("page and reversal render genuine permission controls, not fake stock or finance actions", () => {
   assert.match(render(exports.default, { companyId: 1, permissions: [] }), /没有查看仓库调拨/);

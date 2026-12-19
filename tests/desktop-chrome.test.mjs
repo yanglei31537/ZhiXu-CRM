@@ -15,7 +15,7 @@ const text = node => typeof node === "string" ? node : Array.isArray(node) ? nod
 const validBridge = () => ({ isDesktop: true, windowChrome: { style: "overlay", height: 44 } });
 
 function harness({ bridge, title = "智序企业管理系统", server = false } = {}) {
-  const slots = [], effects = [], observers = [], attributes = new Map();
+  const slots = [], effects = [], observers = [], attributes = new Map(), homeRequests = [];
   let cursor = 0, tree, notifications = 0;
   const same = (a, b) => a && b && a.length === b.length && a.every((value, index) => value === b[index]);
   const document = { title, head: {}, documentElement: { setAttribute: (key, value) => attributes.set(key, value), removeAttribute: key => attributes.delete(key) } };
@@ -44,12 +44,13 @@ function harness({ bridge, title = "智序企业管理系统", server = false } 
       if (dependency === "react") return hooks;
       if (dependency === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "fragment" };
       if (dependency === "./DesktopChrome.css") return {};
+      if (dependency === "../../lib/desktop-window") return { openWorkspaceHome: async () => { homeRequests.push(true); return { opened: true }; } };
       throw new Error(`Unexpected runtime dependency: ${dependency}`);
     },
   });
   function draw() { cursor = 0; tree = exports.default(); effects.splice(0).forEach(effect => effect()); return tree; }
   draw();
-  return { attributes, observers, document, draw, title: exports.desktopPageTitle, get tree() { return tree; }, get notifications() { return notifications; }, setTitle(value) { document.title = value; observers.filter(observer => !observer.disconnected).forEach(observer => observer.callback([])); draw(); }, unmount() { slots.forEach(slot => slot?.cleanup?.()); } };
+  return { attributes, observers, document, draw, homeRequests, title: exports.desktopPageTitle, get tree() { return tree; }, get notifications() { return notifications; }, setTitle(value) { document.title = value; observers.filter(observer => !observer.disconnected).forEach(observer => observer.callback([])); draw(); }, unmount() { slots.forEach(slot => slot?.cleanup?.()); } };
 }
 
 test("SSR keeps the chrome absent without accessing window/document", () => {
@@ -71,7 +72,12 @@ test("approved shell renders branded chrome only and leaves OS buttons native", 
   const h = harness({ bridge: validBridge(), title: "应收账款 · 测试公司 - 智序企业管理系统" });
   assert.equal(h.attributes.get("data-desktop-chrome"), "overlay");
   assert.equal(h.tree.type, "header"); assert.equal(text(h.tree), "智序 CRM应收账款 · 测试公司");
-  assert.equal(nodes(h.tree).some(node => ["button", "a", "input"].includes(node.type)), false);
+  const controls = nodes(h.tree).filter(node => ["button", "a", "input"].includes(node.type));
+  assert.equal(controls.length, 1);
+  assert.equal(controls[0].type, "button");
+  assert.equal(controls[0].props["aria-label"], "智序，返回工作台");
+  controls[0].props.onClick();
+  assert.equal(h.homeRequests.length, 1);
   assert.equal(nodes(h.tree).filter(node => node.props?.className === "desktop-chrome-drag-region").length, 1);
   assert.doesNotMatch(source, /ipcRenderer|window\.(?:close|open)|minimize\(|maximize\(/);
 });
@@ -104,7 +110,7 @@ test("root layout preserves page identity as a stable sibling across chrome capa
     if (dependency === "react/jsx-runtime") return { jsx, jsxs: jsx };
     if (dependency === "./components/DesktopChrome") return { default: "chrome" };
     if (dependency === "next/headers") return { headers() { throw new Error("metadata is not needed to render the layout"); } };
-    if (dependency === "./globals.css") return {};
+    if (dependency === "./globals.css" || dependency === "./zhixu-theme.css") return {};
     throw new Error(`Unexpected layout dependency: ${dependency}`);
   } });
   const page = { type: "page", props: { unsavedDraft: "preserve me" } };
@@ -117,9 +123,9 @@ test("root layout preserves page identity as a stable sibling across chrome capa
   assert.doesNotMatch(layoutSource, /businessWindow|zhixuDesktop|key=|suppressHydrationWarning/);
 });
 
-function declarations(selector) {
+function declarations(selector, media = null) {
   const result = {};
-  css.walkRules(rule => { if (rule.selector === selector) rule.walkDecls(decl => { result[decl.prop] = decl.value; }); });
+  css.walkRules(rule => { if (rule.selector === selector && (rule.parent?.name === "media" ? rule.parent.params : null) === media) rule.walkDecls(decl => { result[decl.prop] = decl.value; }); });
   return result;
 }
 test("44px native control exclusion and drag region use actual WCO geometry", () => {
@@ -127,6 +133,7 @@ test("44px native control exclusion and drag region use actual WCO geometry", ()
   assert.equal(chrome.height, "44px"); assert.equal(chrome.background, "#12243d"); assert.equal(chrome.color, "#f4f8ff");
   assert.equal(chrome.position, "fixed"); assert.equal(chrome.inset, "0 0 auto"); assert.equal(chrome["z-index"], "90");
   assert.equal(chrome["-webkit-app-region"], "no-drag"); assert.equal(drag["-webkit-app-region"], "drag");
+  assert.equal(declarations(".desktop-chrome-home")["-webkit-app-region"], "no-drag");
   assert.equal(drag.width, "env(titlebar-area-width, calc(100% - 150px))");
   assert.equal(drag.left, "env(titlebar-area-x, 0px)"); assert.equal(drag.height, "44px");
   assert.equal(declarations(".desktop-chrome-title")["text-overflow"], "ellipsis");
@@ -144,9 +151,13 @@ test("desktop-only viewport rules cover gates, parent/child workspace, fixed nav
   }
   assert.equal(declarations('html[data-desktop-chrome="overlay"] body .modal-layer').top, "var(--desktop-chrome-height)");
   assert.equal(declarations('html[data-desktop-chrome="overlay"] body .modal-layer > .modal-card')["max-height"], "calc(var(--desktop-content-height) - 40px)");
-  for (const viewportHeight of [400, 540, 768, 900, 1200]) {
-    const contentHeight = viewportHeight - 44, cardHeight = contentHeight - 40;
-    assert.equal(44 + 20 + cardHeight + 20, viewportHeight, `portal must stay below OS controls at ${viewportHeight}px`);
+  const shortScreen = "(max-height: 600px)";
+  assert.equal(declarations('html[data-desktop-chrome="overlay"] body .modal-layer', shortScreen)["padding-block"], "8px");
+  assert.equal(declarations('html[data-desktop-chrome="overlay"] body .modal-layer > .modal-card', shortScreen)["max-height"], "calc(var(--desktop-content-height) - 16px)");
+  for (const viewportHeight of [400, 480, 540, 600, 601, 768, 900, 1200]) {
+    const gap = viewportHeight <= 600 ? 8 : 20;
+    const contentHeight = viewportHeight - 44, cardHeight = contentHeight - 2 * gap;
+    assert.equal(44 + gap + cardHeight + gap, viewportHeight, `portal must stay below OS controls at ${viewportHeight}px`);
   }
   css.walkRules(rule => {
     if (rule.selector === ":root" || rule.selector.startsWith(".desktop-chrome")) return;

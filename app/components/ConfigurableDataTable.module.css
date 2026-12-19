@@ -1,5 +1,5 @@
 .root { min-width: 0; max-width: 100%; width: 100%; }
-.viewport { min-width: 0; width: 100%; max-width: 100%; overflow: auto; position: relative; isolation: isolate; }
+.viewport { container-type: inline-size; min-width: 0; width: 100%; max-width: 100%; overflow: auto; position: relative; isolation: isolate; }
 .table { border-collapse: separate !important; border-spacing: 0 !important; table-layout: fixed !important; }
 .table > thead > tr > th, .table > tbody > tr > td { box-sizing: border-box; }
 .table .cell { overflow: hidden; text-overflow: ellipsis; vertical-align: middle; padding: 10px 12px; border-right: 1px solid #e8edf4; }
@@ -18,16 +18,18 @@
 .settingsButton { width: 32px; height: 32px; margin: auto; display: grid; place-items: center; border: 0; border-radius: 6px; color: #2d6ed5; background: transparent; cursor: pointer; }
 .settingsButton:hover { background: #dceafe; }
 .table .empty { padding: 0; color: #8190a3; text-align: center; white-space: normal; }
-.emptyContent { position: sticky; left: 0; max-width: 100%; padding: 30px 20px; box-sizing: border-box; }
+.emptyContent { position: sticky; left: 0; max-width: min(100%, 100cqw); padding: 30px 20px; box-sizing: border-box; }
 .notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; color: #2a7060; background: #edf9f5; font-size: 12px; }
 .notice button { border: 0; background: transparent; color: inherit; cursor: pointer; display: grid; place-items: center; }
-.modal { width: min(860px, calc(100vw - 28px)); max-height: calc(100dvh - 32px); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
-.modalHeader { display: flex; justify-content: space-between; align-items: center; gap: 15px; padding: 18px 22px; border-bottom: 1px solid #e3eaf3; }
-.modalHeader h2 { margin: 0; font-size: 18px; color: #263750; }
-.form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding: 0 20px; }
+.modal:global(.modal-card) { width: min(860px, 100%); min-width: 0; padding: 0; display: flex; flex-direction: column; overflow: auto; }
+.modalHeader { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 15px; padding: 18px 22px; border-bottom: 1px solid #e3eaf3; }
+.modalHeader h2 { min-width: 0; overflow-wrap: anywhere; margin: 0; font-size: 18px; color: #263750; }
+.modalHeader > button, .tools > button { flex: none; }
+.form { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: auto; padding: 0 20px; }
 .tools { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 0; flex: 0 0 auto; }
 .tools > span { font-size: 12px; color: #768499; }
-.settingsScroll { min-height: 0; overflow: auto; border: 1px solid #dfe6f0; }
+/* Keep a usable row and scroll the form if validation notices use the available height. */
+.settingsScroll { min-height: min(132px, 30dvh); scroll-padding-top: 42px; overflow: auto; border: 1px solid #dfe6f0; }
 .settingsHead, .settingsRow { display: grid; grid-template-columns: 76px minmax(140px, 1fr) 110px 80px 80px; gap: 12px; align-items: center; padding: 10px 14px; }
 .settingsHead { position: sticky; top: 0; z-index: 1; background: #edf5ff; color: #61728a; font-size: 12px; font-weight: 600; }
 .settingsRow { border-top: 1px solid #e8edf4; background: #fff; min-height: 58px; }
@@ -44,17 +46,29 @@
 .toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #5c6f87; cursor: pointer; }
 .toggle input { accent-color: #2d70d6; width: 16px; height: 16px; }
 .toggle:has(input:disabled) { opacity: .55; cursor: default; }
+.error, .warning { flex: none; overflow-wrap: anywhere; }
 .error { margin: 0 0 10px; color: #b33838; padding: 9px 12px; background: #fff1f1; font-size: 13px; }
 .warning { margin: 0 0 10px; color: #8a621d; padding: 9px 12px; background: #fff9e9; font-size: 12px; }
 .footer { display: flex; justify-content: flex-end; gap: 10px; padding: 16px 0; flex: 0 0 auto; }
-@media (max-width: 640px) {
-  .modal { width: calc(100vw - 12px); max-height: calc(100dvh - 12px); }
-  .modalHeader { padding: 14px; }
+@media (max-width: 720px), (max-height: 580px) {
+  .modalHeader { padding: 10px 14px; }
   .form { padding: 0 12px; }
-  .tools { align-items: flex-start; }
-  .tools > span { max-width: 55%; }
-  .settingsHead { display: none; }
-  .settingsRow { grid-template-columns: 68px minmax(100px, 1fr) 76px; gap: 9px; }
-  .widthInput { grid-column: 2; grid-row: span 1; }
-  .toggle { justify-content: flex-start; }
+  .tools, .footer { gap: 8px; padding: 9px 0; }
+  .tools > span { min-width: 0; line-height: 1.5; }
+  .settingsHead, .settingsRow {
+    grid-template-columns: 66px minmax(0, 1fr) 92px 58px 58px;
+    gap: 7px;
+    padding: 8px;
+  }
 }
+@media (max-width: 550px) {
+  .settingsHead { display: none; }
+  .settingsScroll { scroll-padding-top: 0; }
+  .settingsRow { grid-template-columns: 66px minmax(0, 1fr) max-content max-content; gap: 8px; }
+  .columnTitle { grid-column: 2 / -1; }
+  .widthInput { grid-column: 1 / 3; }
+}
+
+.addFields { display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:12px clamp(8px, 2vw, 14px); }
+.addFields:empty { display:none; }
+.addFields button { color:#a63928; border-style:dashed; }

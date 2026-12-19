@@ -1,7 +1,7 @@
 import type { PostgresBindValue, PostgresDatabase } from "../db/postgres-compat";
 import { AuthError } from "./auth";
 import { businessToday } from "./business-date";
-import { assertOnlyKeys, enumValue, optionalPositiveInteger, optionalText, positiveInteger, requiredText, safeAuditJson } from "./enterprise-api-security";
+import { assertOnlyKeys, enumValue, jsonRecordForResponse, protectDefinedCustomValues, optionalPositiveInteger, optionalText, positiveInteger, requiredText, safeAuditJson } from "./enterprise-api-security";
 import { CRM_ENTITIES, CRM_KINDS, CRM_STAGES, crmAmount, crmDate, validateCrmStageChange, type CrmEntity, type CrmStage } from "./crm-input";
 import { purchaseRequestFingerprint } from "./purchasing-input";
 
@@ -52,7 +52,7 @@ export async function getCrm(db: Db, companyId: number, actor: CrmActor, params:
     db.prepare(`SELECT COUNT(*) AS open_count,COUNT(*) FILTER (WHERE due_date<?::date) AS overdue_count FROM crm_activities
       WHERE company_id=? AND kind='task' AND task_status='open' AND status='active'`).bind(businessToday(), companyId).first<Row>(),
   ]);
-  return { entity, rows: rows.results.map(row => mapRecord(entity, row)), total: Number(count?.total ?? 0), page, pageSize, options,
+  return { entity, rows: await Promise.all(rows.results.map(async row => ({ ...mapRecord(entity, row), customValues: await jsonRecordForResponse(row.custom_values_json) }))), total: Number(count?.total ?? 0), page, pageSize, options,
     summary: { pipeline: pipeline.results.map(row => ({ stage: String(row.stage), count: Number(row.count), expectedAmount: String(row.amount ?? "0") })),
       openTaskCount: Number(tasks?.open_count ?? 0), overdueTaskCount: Number(tasks?.overdue_count ?? 0), estimatedOnly: true } };
 }
@@ -73,7 +73,24 @@ async function getOptions(db: Db, companyId: number, params: URLSearchParams) {
     opportunities: opportunities.results.map(row => ({ id: Number(row.id), title: String(row.title), customerId: nullableId(row.customer_id), contactId: nullableId(row.contact_id) })) };
 }
 
-export async function getCrmDetail(db: Db, companyId: number, entity: CrmEntity, id: number, canReadOrders = false) {
+async function crmFieldLabels(db: Db, companyId: number, entity: CrmEntity, values: unknown) {
+  if (!values || !Object.keys(values).length) return {};
+  const labels = await db.prepare(`SELECT field_key,label FROM custom_field_definitions
+    WHERE company_id=? AND entity_type=? ORDER BY sort_order,id`).bind(companyId,entity).all<Row>();
+  return Object.fromEntries(labels.results.map(f => [String(f.field_key),String(f.label)]));
+}
+
+// Versions and request receipts are append-only. Keep encrypted values there,
+// including past fields no longer offered to new records.
+async function openCrmDetail<T extends {record: {customValues?:unknown};versions: {snapshot:unknown}[]}>(detail:T) {
+  const versions = await Promise.all(detail.versions.map(async version => {
+    const { custom_values_json, ...snapshot } = version.snapshot as Row;
+    return { ...version, snapshot: {...snapshot, customValues: await jsonRecordForResponse(custom_values_json)} };
+  }));
+  return { ...detail, record:{ ...detail.record, customValues:await jsonRecordForResponse(detail.record.customValues) }, versions };
+}
+
+export async function getCrmDetail(db: Db, companyId: number, entity: CrmEntity, id: number, canReadOrders = false, forReceipt = false) {
   const row = await db.prepare(`${recordSelect(entity)} WHERE r.company_id=? AND r.id=?`).bind(companyId, id).first<Row>();
   if (!row) throw new AuthError("CRM资料不存在或不属于当前公司", 404, "crm_not_found");
   const versions = await db.prepare(`SELECT v.revision,v.action,v.reason,v.snapshot_json,v.created_at,u.display_name AS actor FROM crm_record_versions v
@@ -82,10 +99,12 @@ export async function getCrmDetail(db: Db, companyId: number, entity: CrmEntity,
   const quotations = entity === "opportunity" && canReadOrders ? await db.prepare(`SELECT q.id,q.quote_number,q.status,q.converted_order_id,o.order_number,
     (SELECT COALESCE(SUM(l.amount_including_tax),0)::text FROM sales_quotation_lines l WHERE l.quotation_id=q.id AND l.company_id=q.company_id) AS amount
     FROM sales_quotations q LEFT JOIN orders o ON o.id=q.converted_order_id AND o.company_id=q.company_id WHERE q.company_id=? AND q.opportunity_id=? ORDER BY q.id DESC LIMIT 21`).bind(companyId, id).all<Row>() : null;
-  return { entity, record: mapRecord(entity, row), ...(quotations ? { relatedQuotations: quotations.results.slice(0, 20).map(quote => ({ id: Number(quote.id), quoteNumber: String(quote.quote_number), status: String(quote.status),
+  const detail = { entity, record: { ...mapRecord(entity,row), customValues: row.custom_values_json,
+    customLabels: await crmFieldLabels(db,companyId,entity,row.custom_values_json) }, ...(quotations ? { relatedQuotations: quotations.results.slice(0, 20).map(quote => ({ id: Number(quote.id), quoteNumber: String(quote.quote_number), status: String(quote.status),
     amountIncludingTax: String(quote.amount), convertedOrderId: nullableId(quote.converted_order_id), convertedOrderNumber: String(quote.order_number ?? "") })), relatedQuotationsHasMore: quotations.results.length > 20 } : {}), versions: versions.results.map(version => ({ revision: Number(version.revision), action: String(version.action),
     reason: String(version.reason), snapshot: typeof version.snapshot_json === "string" ? JSON.parse(version.snapshot_json) : version.snapshot_json, actor: String(version.actor), createdAt: String(version.created_at) })),
     activities: activities.results.map(activity => mapRecord("activity", activity)) };
+  return forReceipt ? detail : openCrmDetail(detail);
 }
 
 export async function mutateCrm(db: Db, companyId: number, actor: CrmActor, body: Row) {
@@ -93,7 +112,7 @@ export async function mutateCrm(db: Db, companyId: number, actor: CrmActor, body
   const action = enumValue(body.action, ["create", "update", "progress", "complete", "archive", "restore", "cancel"] as const, "CRM操作");
   const administrative = ["update", "archive", "restore", "cancel"].includes(action);
   if (administrative && !actor.canCorrect) throw new AuthError("更正、归档或恢复资料需要管理员权限", 403, "crm_correction_forbidden");
-  const allowed = action === "create" || action === "update" ? [...FIELDS[entity]] : action === "progress" ? ["stage", "nextFollowUpDate"] : action === "complete" ? ["completionNote"] : [];
+  const allowed = action === "create" || action === "update" ? [...FIELDS[entity], "customValues"] : action === "progress" ? ["stage", "nextFollowUpDate"] : action === "complete" ? ["completionNote"] : [];
   assertOnlyKeys(body, [...BASE_KEYS, ...allowed]);
   if (action === "progress" && entity !== "opportunity") throw new AuthError("只有商机可以更新阶段", 400, "crm_action_invalid");
   if ((action === "complete" || action === "cancel") && entity !== "activity") throw new AuthError("只有跟进任务可以完成或取消", 400, "crm_action_invalid");
@@ -115,7 +134,7 @@ export async function mutateCrm(db: Db, companyId: number, actor: CrmActor, body
         throw new AuthError("此保存请求编号已用于其他内容或操作人，请确认上次保存结果后重试", 409, "crm_request_conflict");
       }
       const saved = (typeof receipt.response_json === "string" ? JSON.parse(receipt.response_json) : receipt.response_json) as Awaited<ReturnType<typeof getCrmDetail>>;
-      return { ok: true, ...projectMutationDetail(saved, actor.canReadOrders), replayed: true };
+      return { ok: true, ...await openCrmDetail(projectMutationDetail(saved, actor.canReadOrders)), replayed: true };
     }
     const returning = `*${entity === "opportunity" ? ",expected_amount::text AS expected_amount" : ""}`;
     const existing = action === "create" ? null : await transaction.prepare(`SELECT ${returning} FROM ${TABLES[entity]} WHERE id=? AND company_id=? FOR UPDATE`)
@@ -126,7 +145,11 @@ export async function mutateCrm(db: Db, companyId: number, actor: CrmActor, body
     if (action === "restore" && existing?.status !== "archived") throw new AuthError("资料尚未归档", 409, "crm_not_archived");
     if (existing && !actor.canCorrect && Number(existing.owner_user_id) !== actor.id) throw new AuthError("只有负责人或管理员可以推进此资料", 403, "crm_owner_required");
     let next: Record<string, PostgresBindValue>;
-    if (action === "create" || action === "update") next = await validateFields(transaction, companyId, actor, entity, body, existing);
+    if (action === "create" || action === "update") {
+      next = await validateFields(transaction, companyId, actor, entity, body, existing);
+      const preserved = await jsonRecordForResponse(existing?.custom_values_json);
+      next.custom_values_json = await protectDefinedCustomValues(transaction,companyId,entity,body.customValues,preserved);
+    }
     else if (action === "progress") {
       const stage = enumValue(body.stage, CRM_STAGES, "商机阶段");
       try { validateCrmStageChange(String(existing!.stage) as CrmStage, stage, actor.canCorrect); }
@@ -167,10 +190,10 @@ export async function mutateCrm(db: Db, companyId: number, actor: CrmActor, body
     // Include the response in the same commit as the business record and audit.
     // A failed detail read or receipt insert must not leave a successful write
     // looking like a failed creation to the browser.
-    const detail = await getCrmDetail(transaction, companyId, entity, Number(saved.id), actor.canReadOrders);
+    const detail = await getCrmDetail(transaction, companyId, entity, Number(saved.id), actor.canReadOrders, true);
     await transaction.prepare(`INSERT INTO crm_mutation_requests(company_id,request_id,request_hash,actor_user_id,entity_type,entity_id,revision,action,response_json)
       VALUES (?,?,?,?,?,?,?,?,?::jsonb)`).bind(companyId, requestId, requestHash, actor.id, entity, Number(saved.id), Number(saved.revision), action, JSON.stringify(detail)).run();
-    return { ok: true, ...projectMutationDetail(detail, actor.canReadOrders), replayed: false };
+    return { ok: true, ...await openCrmDetail(projectMutationDetail(detail, actor.canReadOrders)), replayed: false };
   });
 }
 
@@ -249,8 +272,9 @@ async function requireOwner(db: Db, companyId: number, userId: number) {
   if (!member) throw new AuthError("负责人必须是当前公司的有效成员", 409, "crm_owner_invalid");
 }
 async function preserveChange(db: Db, companyId: number, actor: CrmActor, entity: CrmEntity, action: string, reason: string, before: Row | null, saved: Row, fields: string[]) {
+  const customLabels = await crmFieldLabels(db,companyId,entity,saved.custom_values_json);
   await db.prepare(`INSERT INTO crm_record_versions (company_id,entity_type,entity_id,revision,action,reason,snapshot_json,actor_user_id)
-    VALUES (?,?,?,?,?,?,?::jsonb,?)`).bind(companyId, entity, Number(saved.id), Number(saved.revision), action, reason, JSON.stringify(saved), actor.id).run();
+    VALUES (?,?,?,?,?,?,?::jsonb,?)`).bind(companyId, entity, Number(saved.id), Number(saved.revision), action, reason, JSON.stringify({...saved,customLabels}), actor.id).run();
   await db.prepare(`INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)`)
     .bind(companyId, actor.id, actor.displayName, action, `crm_${entity}`, String(saved.id), safeAuditJson({ reason, previousRevision: Number(before?.revision ?? 0),
       nextRevision: Number(saved.revision), changedFields: fields, previousStage: before?.stage, stage: saved.stage, previousOwnerUserId: before?.owner_user_id,

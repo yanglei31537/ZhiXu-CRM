@@ -9,7 +9,7 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams, companyId = positiveInteger(params.get("companyId"), "公司");
     await requireCompanyPermission(request, companyId, "inventory.read");
     const db = await ensureDatabase();
-    const result = await db.transaction(async tx => { await tx.prepare("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").run(); return getInventoryStocktakes(tx, companyId, params); });
+    const result = await db.transaction(async tx => { await tx.prepare("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY").run(); return getInventoryStocktakes(tx, companyId, params,true); });
     return noStore(Response.json(result));
   } catch (error) { return failure(error); }
 }

@@ -128,6 +128,8 @@ const ENTITY_LABELS: Record<string, string> = {
   crm_opportunity: "销售商机",
   crm_activity: "客户跟进",
   cash_account: "资金账户",
+  custom_module: "自定义功能",
+  custom_module_record: "自定义功能记录",
   settlement_bill: "应收应付账款",
   settlement_payment: "收付款记录",
   operation_request: "提交请求",
@@ -144,6 +146,8 @@ const ENTITY_LABELS: Record<string, string> = {
 const ENTITY_ACTION_LABELS: Record<string, Record<string, string>> = {
   purchase_order: { close_remaining: "结束剩余采购：" },
   production_work_order: { issue: "领料", complete: "完工入库", return_all_and_close: "全部退料并终止：" },
+  custom_module: { create: "创建功能", update: "修改设计", archive: "归档功能", restore: "恢复功能" },
+  custom_module_record: { create: "新增记录", void: "作废记录", approve: "确认挂账" },
   inventory_opening: { create: "新建", create_from_migration: "从迁移来源生成", approve: "审核承接", cancel: "取消草稿", reverse: "冲销" },
   inventory_stocktake: { create: "创建整仓快照", save: "保存实盘草稿", approve: "审核盘点", cancel: "取消草稿" },
 };

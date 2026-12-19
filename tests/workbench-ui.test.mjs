@@ -31,7 +31,7 @@ test("dashboard exposes the required permission-filtered workbench shortcuts", a
   assert.match(page, /id === "organization" \? \["hr-departments", "hr-employees", "hr-permissions"\] : \[id\]/);
   assert.match(page, /if \(section === "hr-departments"\) return can\("departments\.read"\)/);
   assert.match(page, /if \(section === "hr-employees" \|\| section === "hr-permissions"\) return can\("employees\.read"\)/);
-  assert.match(page, /workbenchShortcutCatalog\.filter\(item => isSectionAllowed\(item\.section, can, canAny\)\)/);
+  assert.match(page, /workbenchShortcutCatalog\.filter\(item => isSectionAllowed\(item\.section, can, canAny\)\s*&& \(item\.section !== "custom-modules" \|\| can\("custom_fields\.manage"\) \|\| modules\.length > 0\)\)/);
   assert.match(catalog, /navGroups\.filter\(group => group\.id !== "workspace"\)\.flatMap/);
   assert.match(catalog, /group\.items\.map\(item => \(\{ id: item\.id, section: item\.id, label: item\.label, domain: group\.label/);
   assert.match(page, /const workbenchDomainOrder[^\n]+navGroups\.filter\(group => group\.id !== "workspace"\)\.map\(group => group\.label\)/);

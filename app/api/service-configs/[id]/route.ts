@@ -1,7 +1,7 @@
-import { ensureDatabase, jsonError } from "../../../../db/runtime";
+import { ensureDatabase } from "../../../../db/runtime";
 import type { PostgresDatabase } from "../../../../db/postgres-compat";
 import { encryptSecret } from "../../../../lib/secrets";
-import { mapServiceConfig, parseServiceConfigPayload } from "../../../../lib/service-configs";
+import { serviceConfigError, mapServiceConfig, parseServiceConfigPayload } from "../../../../lib/service-configs";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../lib/auth";
 
 type RouteContext = { params: Promise<{ id: string }> };
@@ -17,7 +17,7 @@ export async function GET(request: Request, context: RouteContext) {
     await requireCompanyPermission(request, Number(config.company_id), "services.read");
     return Response.json({ config: mapServiceConfig(config) });
   } catch (error) {
-    return jsonError(error, "AI 服务配置加载失败");
+    return serviceConfigError(error, "AI 服务配置加载失败");
   }
 }
 
@@ -33,20 +33,28 @@ export async function PUT(request: Request, context: RouteContext) {
     const current = await getConfig(db, id);
     if (!current) return Response.json({ error: "服务配置不存在" }, { status: 404 });
     const companyId = Number(current.company_id);
-    if (payload.companyId !== undefined && Number(payload.companyId) !== companyId) return Response.json({ error: "服务配置不存在" }, { status: 404 });
+    if (Number(payload.companyId) !== companyId) return Response.json({ error: "服务配置不存在" }, { status: 404 });
     const auth = await requireCompanyPermission(request, companyId, "services.write");
     const expectedRevision = Number(payload.revision);
     if (!Number.isInteger(expectedRevision) || expectedRevision < 1) {
       return Response.json({ error: "配置版本无效，请刷新后重试" }, { status: 400 });
     }
 
+    if (expectedRevision !== Number(current.revision)) {
+      return Response.json({ error: "配置已被其他管理员修改，请刷新后重试" }, { status: 409 });
+    }
     const parsed = parseServiceConfigPayload(payload, current);
     if ("error" in parsed) return Response.json({ error: parsed.error }, { status: 400 });
     if (payload.apiKey !== undefined && typeof payload.apiKey !== "string") return Response.json({ error: "API Key 格式无效" }, { status: 400 });
     const apiKey = typeof payload.apiKey === "string" ? payload.apiKey.trim() : "";
     if (apiKey.length > 8192) return Response.json({ error: "API Key 长度超出限制" }, { status: 400 });
-    const apiKeyEncrypted = apiKey ? await encryptSecret(apiKey) : String(current.api_key_encrypted ?? "");
+    if (/[\r\n\0]/.test(apiKey)) return Response.json({ error: "API Key 格式无效" }, { status: 400 });
     const values = parsed.value;
+    if (!apiKey && current.api_key_encrypted && (values.baseUrl !== current.base_url
+        || values.provider !== current.provider || values.protocol !== current.protocol)) {
+      return Response.json({ error: "更换服务商、协议或地址时，请重新输入对应的 API Key" }, { status: 400 });
+    }
+    const apiKeyEncrypted = apiKey ? await encryptSecret(apiKey) : String(current.api_key_encrypted ?? "");
     const connectionChanged = apiKey.length > 0
       || values.provider !== String(current.provider)
       || values.protocol !== String(current.protocol)
@@ -54,6 +62,9 @@ export async function PUT(request: Request, context: RouteContext) {
       || values.model !== String(current.model ?? "")
       || values.timeoutSeconds !== Number(current.timeout_seconds)
       || values.maxRetries !== Number(current.max_retries);
+    if (connectionChanged && current.enabled) {
+      return Response.json({ error: "请添加并测试新服务后切换分流，或先停用原服务再修改连接" }, { status: 409 });
+    }
     const requestedEnabled = values.enabled;
     const enabling = requestedEnabled && !Boolean(current.enabled) && !connectionChanged;
     if (enabling && String(current.last_test_status) !== "success") {
@@ -68,13 +79,17 @@ export async function PUT(request: Request, context: RouteContext) {
 
     try {
       await db.transaction(async transaction => {
-        await transaction.prepare(`UPDATE service_configs SET enabled=0,status='inactive',revision=revision+1,updated_at=CURRENT_TIMESTAMP
-          WHERE ?=1 AND company_id=? AND service_type='vision_ai' AND enabled=1 AND id<>?`).bind(effectiveEnabled ? 1 : 0, companyId, id).run();
+        await transaction.prepare("SELECT id FROM companies WHERE id=? FOR UPDATE").bind(companyId).first();
         const updatedTarget = await transaction.prepare(updateSql).bind(
           values.name, values.provider, values.protocol, values.baseUrl, values.model, apiKeyEncrypted,
           effectiveEnabled ? 1 : 0, values.timeoutSeconds, values.maxRetries, status, id, companyId, expectedRevision
         ).run();
         if (updatedTarget.meta.changes !== 1) throw configRevisionConflict();
+        if (enabling) {
+          const fileOnly = values.protocol === "multipart_json";
+          await transaction.prepare(`INSERT INTO ai_service_routes (company_id,default_id,intake_id)
+            VALUES (?,?,?) ON CONFLICT (company_id) DO NOTHING`).bind(companyId, fileOnly ? null : id, fileOnly ? id : null).run();
+        }
         await transaction.prepare(`INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json)
           VALUES (?,?,?,?,'service_config',?,?)`).bind(companyId, auth.user.id, auth.user.displayName, "update", String(id), JSON.stringify({
           companyId, name: values.name, provider: values.provider, protocol: values.protocol,
@@ -83,7 +98,7 @@ export async function PUT(request: Request, context: RouteContext) {
       });
     } catch (error) {
       if ((error as { code?: unknown })?.code === "CONFIG_REVISION_CONFLICT") return Response.json({ error: "配置已被其他管理员修改，请刷新后重试" }, { status: 409 });
-      if (isUniqueConstraintError(error)) return Response.json({ error: "同一公司只能启用一个智能采集服务" }, { status: 409 });
+      if (isUniqueConstraintError(error)) return Response.json({ error: "AI 服务配置冲突，请刷新后重试" }, { status: 409 });
       throw error;
     }
 
@@ -91,7 +106,7 @@ export async function PUT(request: Request, context: RouteContext) {
     if (!updated) return Response.json({ error: "服务配置已被删除，请刷新后重试" }, { status: 409 });
     return Response.json({ config: mapServiceConfig(updated), requiresRetest: connectionChanged });
   } catch (error) {
-    return jsonError(error, "AI 服务配置更新失败");
+    return serviceConfigError(error, "AI 服务配置更新失败");
   }
 }
 
@@ -114,6 +129,10 @@ export async function DELETE(request: Request, context: RouteContext) {
     const auth = await requireCompanyPermission(request, companyId, "services.write");
     try {
       await db.transaction(async transaction => {
+        await transaction.prepare("SELECT id FROM companies WHERE id=? FOR UPDATE").bind(companyId).first();
+        const assigned = await transaction.prepare(`SELECT company_id FROM ai_service_routes
+          WHERE company_id=? AND (default_id=? OR intake_id=? OR assistant_id=?)`).bind(companyId, id, id, id).first();
+        if (assigned) throw Object.assign(new Error("service assigned"), { code: "SERVICE_ASSIGNED" });
         const deleted = await transaction.prepare("DELETE FROM service_configs WHERE id=? AND company_id=? AND revision=?")
           .bind(id, companyId, expectedRevision).run();
         if (deleted.meta.changes !== 1) throw configRevisionConflict();
@@ -124,11 +143,12 @@ export async function DELETE(request: Request, context: RouteContext) {
       });
     } catch (error) {
       if ((error as { code?: unknown })?.code === "CONFIG_REVISION_CONFLICT") return Response.json({ error: "配置已被其他管理员修改，请刷新后重试" }, { status: 409 });
+      if ((error as { code?: unknown })?.code === "SERVICE_ASSIGNED") return Response.json({ error: "该服务仍在使用，请在服务分流中更换或清空后再删除" }, { status: 409 });
       throw error;
     }
     return Response.json({ ok: true });
   } catch (error) {
-    return jsonError(error, "AI 服务配置删除失败");
+    return serviceConfigError(error, "AI 服务配置删除失败");
   }
 }
 

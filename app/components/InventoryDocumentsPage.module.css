@@ -14,10 +14,11 @@
 .pager { padding: 12px 16px; border-top: 1px solid #e3eaf3; color: #6a7b93; font-size: 12px; }
 .pager input { width: 65px; }
 .spacer { flex: 1; }
-.modal { width: min(1220px, calc(100vw - 36px)); display: flex; flex-direction: column; max-height: 90vh; overflow: hidden; }
-.modalHead { padding: 17px 20px; flex-shrink: 0; }
-.modalHead h2 { margin: 0; font-size: 17px; }
-.modalBody { overflow: auto; padding: 18px 20px; }
+.modal { padding: 0; width: min(1220px, calc(100vw - 36px)); display: flex; flex-direction: column; max-height: 90vh; overflow: hidden; }
+.modalHead { margin: 0; padding: 17px 20px; flex-shrink: 0; }
+.modalHead > button { flex: none; }
+.modalHead h2 { min-width: 0; overflow-wrap: anywhere; margin: 0; font-size: 17px; }
+.modalBody { min-height: 0; min-width: 0; overflow: auto; padding: 18px 20px; }
 .summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; margin: 12px 0 16px; }
 .summary > div { background: #f7f9fc; padding: 10px 12px; border-radius: 6px; display: flex; flex-direction: column; gap: 6px; }
 .summary span { font-size: 12px; color: #71839d; }
@@ -38,3 +39,7 @@
 .draft { color: #926923; background: #fff4da; }
 .footer { display: flex; justify-content: flex-end; border-top: 1px solid #e3eaf3; padding-top: 14px; margin-top: 20px; }
 @media(max-width:750px) { .summary { grid-template-columns: repeat(2,minmax(0,1fr)); } .modal { width: calc(100vw - 16px); } }
+@media (max-height: 600px) {
+  .modalHead { padding: 10px 14px; }
+  .modalBody { padding: 12px 14px; }
+}

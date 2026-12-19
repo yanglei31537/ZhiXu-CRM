@@ -1,0 +1,105 @@
+/* 智序 CRM — 朱砂 / 轻灰。只覆盖屏幕色彩、图形、字重与控件表面。
+   保留原有菜单、表格列、内容、权限和窗口控制区域。 */
+@media screen {
+:root {
+ --zx-accent:#df4d32;--zx-deep:#bc3d26;--zx-on:#fbe9e3;--zx-tint:#fff7f3;
+ --zx-text:#242523;--zx-muted:#686c66;--zx-border:#e5e6e2;--zx-subtle:#f6f7f5;
+ --ink:var(--zx-text);--muted:var(--zx-muted);--line:var(--zx-border);--paper:#f8f8f6;--blue:var(--zx-accent);--blue-dark:var(--zx-deep);
+ --zx-mark:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%20aria-hidden%3D%22true%22%3E%3Cpath%20fill%3D%22%23df4d32%22%20d%3D%22M2%204h28l-5%206H2zM22.5%2011%208%2028H1l14.5-17zM13%2028l5-6h12v6z%22%2F%3E%3Cpath%20fill%3D%22%23df4d32%22%20d%3D%22M14.7%2012%2016%2010h9l-2.7%203z%22%2F%3E%3C%2Fsvg%3E");
+}
+body{font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","PingFang SC","Noto Sans SC",sans-serif;color:#242523;background:#f8f8f6}
+html body .desktop-chrome{background:white;border-bottom-color:#e5e6e2;color:var(--zx-text)}
+.desktop-chrome .desktop-chrome-icon{background:var(--zx-mark) center/contain no-repeat}
+.desktop-chrome .desktop-chrome-brand{color:#242523;font-weight:700;letter-spacing:.05em}
+.desktop-chrome .desktop-chrome-brand span{color:#3f413e;font-weight:650;letter-spacing:.055em}
+.desktop-chrome .desktop-chrome-divider{background:var(--zx-border)}
+.desktop-chrome .desktop-chrome-title{color:#555853}
+html[data-desktop-chrome="overlay"] body .native-business-tools::after{background:var(--zx-border)}
+html[data-desktop-chrome="overlay"] body .native-business-tools>button{color:#494c47;background:transparent}
+html[data-desktop-chrome="overlay"] body .native-business-tools>button:is(:hover,:focus-visible){background:#f7f5f2;color:var(--zx-deep)}
+html[data-desktop-chrome="overlay"] body .native-business-tools>button>span+span{background:#eeefeb;color:#555752}
+html[data-desktop-chrome="overlay"] body .native-business-tools>button[aria-label="AI 助手"] svg{color:var(--zx-deep)}
+html body :is(.domain-brand,.gate-brand,.login-brand,.login-mobile-brand)>span:first-child{background:var(--zx-mark) center/88% auto no-repeat;box-shadow:none;border-radius:0}
+html body :is(.domain-brand,.gate-brand,.login-brand,.login-mobile-brand)>span:first-child>svg{opacity:0}
+body .company-gate,body .password-gate,body .auth-loading {background:#f7f7f5;color:var(--zx-text)}
+body .company-gate .gate-brand strong,body .password-gate .gate-brand strong{color:var(--zx-text)}
+body .gate-brand small{color:var(--zx-muted)}
+body .login-story{background:#262725;color:white}
+body .login-story :is(.login-brand,.login-brand strong){color:white}
+html body .enterprise-shell .navigation-shell{box-shadow:none}
+html body .enterprise-shell .domain-rail{background:#f4f4f1;color:#494c47;box-shadow:inset -1px 0 #e4e5e0}
+.enterprise-shell .domain-brand{color:var(--zx-text);border-color:var(--zx-border)}
+.enterprise-shell .domain-rail nav button,.enterprise-shell .domain-account{color:#575a56;border-color:#e2e4de;border-radius:7px}
+.enterprise-shell .domain-rail nav button span,.enterprise-shell .domain-account span{font-size:10.5px;font-weight:500}
+.enterprise-shell .domain-rail nav button:hover,.enterprise-shell .domain-account:hover{background:#e8e9e4;color:#242523}
+.enterprise-shell .domain-rail nav button.active,.enterprise-shell .domain-account.active{color:var(--zx-deep);background:var(--zx-on);box-shadow:none}
+.enterprise-shell .domain-rail nav button.active:before,.enterprise-shell .domain-account.active:before{background:var(--zx-accent)}
+html body .module-sidebar,html body .module-sidebar .module-sidebar-head,html body .module-sidebar-bottom {background:#fafaf8;color:var(--zx-text);border-color:#e6e6e3;box-shadow:none}
+.enterprise-shell .module-sidebar-head strong,.enterprise-shell .module-breadcrumb>strong{color:var(--zx-text)}
+.enterprise-shell .module-nav button{color:#4a4e48;border-radius:7px;font-size:13px}
+.enterprise-shell .module-nav button:hover,.enterprise-shell .module-sidebar-bottom .profile:hover{background:#efefeb;color:var(--zx-text)}
+.enterprise-shell .module-nav button.active{color:var(--zx-deep);background:var(--zx-on);box-shadow:inset 3px 0 var(--zx-accent)}
+.enterprise-shell .module-sidebar-bottom .profile>span{border-radius:50%;color:var(--zx-deep);background:#f8e4db}
+.enterprise-shell .module-sidebar-bottom .profile strong{color:var(--zx-text);font-size:12px}
+.enterprise-shell .module-sidebar-bottom .profile small{font-size:10px;color:var(--zx-muted)}
+.enterprise-shell .module-sidebar-bottom .sidebar-logout{color:#686b65}
+.enterprise-shell .topbar,.native-business-heading{background:white;border-color:#e8e9e5;box-shadow:none}
+.enterprise-shell .topbar :is(.company-switch,.top-icon,.top-logout,.module-toggle,.module-breadcrumb){color:#565a54}
+html[data-desktop-chrome="overlay"] .enterprise-shell .topbar :is(.company-switch,.top-icon,.top-logout,.module-toggle):hover{color:var(--zx-deep);background:var(--zx-tint)}
+html body .topbar .system-status:not(.is-error){color:var(--zx-muted)}
+.enterprise-shell .global-search input{background:#f7f8f5;border-color:#e5e6e1;color:var(--zx-text)}
+body .native-business-workspace,body .main-area{background:#f8f8f6}
+body .native-business-body{background:#f8f8f6}
+body .panel,body .modal-card{border-color:#e4e5e1;box-shadow:0 1px 2px #1d201909;border-radius:9px}
+body .modal-card{box-shadow:0 18px 52px #20231d1a}
+body :is(.section-heading h1,.panel-title h2,.catalog-title h1,.section-heading h2,.module-breadcrumb>strong){color:#232421;font-weight:650;letter-spacing:0}
+body .eyebrow{color:#767971;letter-spacing:.045em}
+body .catalog-title h1>span{background:var(--zx-on);color:var(--zx-deep);border-radius:8px}
+body .primary-btn,body .login-card .primary-btn{background:var(--zx-accent);color:#fff;border-color:var(--zx-accent);box-shadow:inset 0 -1px #1a181115;border-radius:7px}
+body .primary-btn:hover:not(:disabled),body .login-card .primary-btn:hover:not(:disabled){background:var(--zx-deep);border-color:var(--zx-deep)}
+body :is(.secondary-btn,.icon-text-btn):not(.danger):not(.active){background:white;border-color:#dedfdc;color:#464943;box-shadow:0 1px 2px #1c211708;border-radius:7px}
+body :is(.secondary-btn,.icon-text-btn):not(.danger):not(.active):hover:not(:disabled){background:#f7f7f4;color:#222421}
+body .text-btn:not(.danger){color:var(--zx-deep)}
+body :is(input[type=checkbox],input[type=radio]){accent-color:var(--zx-accent)}
+body :is(input:not([type=checkbox]):not([type=radio]),select,textarea):focus:not(:invalid){border-color:#ca7666;box-shadow:0 0 0 3px #df4d3212}
+body :is(.native-business-body,.modal-card) table{font-variant-numeric:tabular-nums}
+body :is(.native-business-body,.modal-card) table thead th:not([style*="background"]){background-color:#f6f7f5;color:#636861;border-bottom-color:#e7e8e4}
+body :is(.native-business-body,.modal-card) table tbody td{border-bottom-color:#ebede8}
+body .customer-workspace-tabs button.active{color:var(--zx-deep);border-color:var(--zx-accent)}
+body .catalog-title .customer-workspace-tabs button.active{color:var(--zx-deep);background:var(--zx-on)}
+body .catalog-title .customer-workspace-tabs button:hover{background:#f1f2ee}
+body .enterprise-shell .workbench-domain{background:#f8f8f6;border-color:#e7e8e4;border-radius:8px}
+body .enterprise-shell .workbench-shortcut{background:white;color:#292c27;border:1px solid #e6e7e3;box-shadow:0 1px 1px #262d1b04;border-radius:7px}
+body .enterprise-shell .workbench-shortcut:hover{color:var(--zx-deep);border-color:#dda797;box-shadow:0 2px 5px #4823160a;transform:none}
+body .enterprise-shell .workbench-shortcut .workbench-shortcut-icon,body .workbench-setting-icon{background:#f4f4f1;color:#5a5d55;border-radius:7px}
+body .enterprise-shell .workbench-shortcut:hover .workbench-shortcut-icon{background:var(--zx-on);color:var(--zx-deep)}
+body .workbench-shortcut-main strong{font-weight:600;font-size:13px}
+body .workbench-shortcut-main small{color:var(--zx-muted);font-size:10px}
+body .workbench-domain-head strong{color:#41443f;font-size:13px}
+body .workbench-setting-list label.is-selected{background:var(--zx-tint);border-color:#edb19f}
+body .workbench-setting-list label.is-selected>svg{color:var(--zx-deep)}
+}
+@media screen{
+ body .company-gate :is(.company-gate-heading p,.company-gate-heading .eyebrow,.company-choice dt,.gate-foot,.gate-user small),body .company-gate main>p{color:#666a63}
+ body .company-gate :is(.company-choice,.gate-user button,.company-create-button){background:white;color:#262925;border-color:#e2e4de;box-shadow:0 1px 2px #211c1405}
+ body .company-gate .company-choice:hover,body .company-gate button.company-create-button:hover{border-color:#dfa99f;background:#fffcfb;box-shadow:0 4px 14px #211c140c}
+ body .company-choice :is(dd,h2),body .gate-user strong{color:#292c27}
+ body .company-choice-head>span,body .gate-user>span,body .password-gate-icon{background:var(--zx-on);color:var(--zx-deep)}
+ body .company-choice .full-btn{color:white;background:var(--zx-accent)}
+ body .company-create-button svg{color:var(--zx-deep)}
+}
+
+/* 原版直角界面 */
+@media screen {
+  html body :where(button,input,select,textarea,summary,dialog,fieldset,article,aside,section,nav,form,header,footer,table,tr,td,th,div,span,a,label,ul,li,details,em,b,main):not([type=radio]):not([role=radio]):not([role=switch]):not([class*="spinner" i]):not([class*="status-dot"]):not([class*="switch-track"]):not([class*="toggle-track"]):not([class*="progress-ring"]):not([class*="loading-ring"]) {border-radius:0!important}
+  html body :is(button,.domain-account,.workbench-shortcut,.company-choice,.module-nav button):before,
+  html body :is(button,.domain-account,.workbench-shortcut,.company-choice,.module-nav button):after {border-radius:0!important}
+  html .desktop-chrome .desktop-chrome-icon{background-size:contain}
+  html body :is(.domain-brand,.gate-brand,.login-brand,.login-mobile-brand)>span:first-child{background-size:contain}
+  html body .enterprise-shell .workbench-shortcut .workbench-shortcut-icon {background:transparent;color:#61645e}
+  html body .enterprise-shell .workbench-shortcut:hover .workbench-shortcut-icon {color:var(--zx-accent)}
+  html body .enterprise-shell .workbench-shortcut:hover {background:#fffbf9;border-color:#e9ae9f;box-shadow:none}
+  html body .enterprise-shell .workbench-shortcut {box-shadow:none}
+  html body .enterprise-shell .workbench-domain {background:#f8f8f6}
+  html body .enterprise-shell .workbench-domain-head strong {font-weight:650}
+}

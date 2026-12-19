@@ -23,7 +23,8 @@ test("audit helper encrypts custom JSON envelopes and redacts sensitive audit ke
   const helper = await source("lib/enterprise-api-security.ts");
   assert.match(helper, /__zhixuProtectedV1/);
   assert.match(helper, /encryptSecret\(JSON\.stringify\(record\)\)/);
-  assert.match(helper, /decryptSecret\(protectedValue\)/);
+  assert.match(helper, /readJsonRecord\(value, decryptSecret\)/);
+  assert.match(helper, /await decrypt\(protectedValue\)/);
   assert.match(helper, /SENSITIVE_KEY/);
   assert.match(helper, /"\[PROTECTED\]"/);
   assert.match(helper, /unknown_custom_fields/);

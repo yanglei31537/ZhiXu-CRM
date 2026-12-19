@@ -17,7 +17,7 @@ const security = {
   protectDefinedCustomValues: async () => { throw new Error("ordinary edits must preserve stored custom fields"); },
 };
 
-async function harness(path, existing, decide = () => undefined) {
+async function harness(path, existing, decide = () => undefined, extraSecurity = {}) {
   const calls = []; const permissions = [];
   const db = {
     transaction: async work => work(db),
@@ -44,7 +44,7 @@ async function harness(path, existing, decide = () => undefined) {
       if (name.endsWith("db/runtime")) return { ensureDatabase: async () => db, jsonError: error => Response.json({ error: error.message }, { status: error.status ?? 500 }), maskPhone: value => value ? "masked" : "" };
       if (name.endsWith("lib/auth")) return { AuthError, requireMutationOrigin: () => {}, requireCompanyPermission: async (_request, companyId, permission) => { assert.equal(companyId, 7); permissions.push(permission); return { user: { id: 9, displayName: "tester" } }; } };
       if (name.endsWith("lib/secrets")) return { encryptSecret: async value => `encrypted:${value}`, bankAccountForResponse: async () => "masked" };
-      if (name.endsWith("enterprise-api-security")) return security;
+      if (name.endsWith("enterprise-api-security")) return { ...security, ...extraSecurity };
       throw new Error(`unexpected import ${name}`);
     },
   });
@@ -154,6 +154,29 @@ test("department rename preserves custom fields, checks revision and records his
   assert.ok(h.calls.some(call => /INSERT INTO audit_logs/.test(call.sql)));
 });
 
+test("department custom field edits preserve archived values and only write protected content", async () => {
+  const h = await harness(organization, base, undefined, {
+    protectDefinedCustomValues: async (_tx, company, entity, submitted, preserved) => {
+      assert.equal(company, 7);
+      assert.equal(entity, "company_department");
+      assert.equal(submitted.flag, false);
+      assert.equal(preserved.encrypted, "preserved");
+      return "TEST_CIPHERTEXT";
+    },
+  });
+  assert.equal((await h.patch({ entity: "department", id: 12, reason: "部门字段维护", customValues: { flag: false } })).status, 200);
+  const update = h.calls.find(x => /^UPDATE/.test(x.sql));
+  assert.match(update.sql, /custom_values=\?::jsonb/);
+  assert.ok(update.bindings.includes("TEST_CIPHERTEXT"));
+});
+test("master data tables configure fields in their own column settings", async () => {
+  const source = await readFile(new URL("../app/components/EnterpriseModulePages.tsx", import.meta.url), "utf8");
+  for (const entity of ["product", "product_category", "product_brand", "warehouse", "supplier", "company_department"]) {
+    assert.ok(source.includes(`customEntityType="${entity}"`), entity);
+  }
+  assert.match(source, /<FieldSetupButton[^>]+entityType="employee"/);
+});
+
 test("employee basic edit cannot change account, role or membership", async () => {
   const record = { ...base, employee_code: "E001", employment_status: "active", department_id: null, manager_id: null, custom_values: { grade: "A" } };
   const h = await harness(employees, record);
@@ -174,7 +197,13 @@ test("employee department reassignment validates tenant and active department", 
 
 test("all master and organization forms show inline errors and inventory uses business date", async () => {
   const ui = await readFile(new URL("../app/components/EnterpriseModulePages.tsx", import.meta.url), "utf8");
-  assert.ok((ui.match(/feedback\?\.tone === "error" && <FeedbackBanner/g) ?? []).length >= 5);
+  for (const form of ["showForm && <Dialog title={titleByTab", "showForm && <Dialog key={showForm}", "showProjectForm && <Dialog", "showUploadForm && detail && <Dialog"]) {
+    const start = ui.indexOf(form);
+    assert.ok(start >= 0, form);
+    assert.match(ui.slice(start,ui.indexOf("</Dialog>",start)), /feedback\?\.tone === "error" && <FeedbackBanner/);
+  }
+  const inline = await readFile(new URL("../app/components/InlineFieldSettings.tsx",import.meta.url),"utf8");
+  assert.match(inline,/role="alert"/);
   assert.match(ui, /defaultValue=\{businessToday\(\)\}/);
   assert.match(ui, /显示已归档资料/);
   assert.match(ui, /显示已停用部门/);

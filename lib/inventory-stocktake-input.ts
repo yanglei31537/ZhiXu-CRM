@@ -18,12 +18,14 @@ export function stocktakeText(value: bigint, scale = 6) { const negative = value
 export function parseStocktake(payload: Record<string, unknown>) {
   const action = enumValue(payload.action, STOCKTAKE_ACTIONS, "盘点操作");
   const common = ["action", "companyId", "requestId", "reason"];
-  assertOnlyKeys(payload, [...common, ...(action === "create" ? ["warehouseId"] : action === "save" ? ["id", "revision", "documentCustomValues", "lines"] : action === "approve" ? ["id", "revision", "businessDate"] : ["id", "revision"])]);
+  assertOnlyKeys(payload, [...common, ...(action === "create" ? ["warehouseId","documentCustomValues"] : action === "save" ? ["id", "revision", "documentCustomValues", "lines"] : action === "approve" ? ["id", "revision", "businessDate"] : ["id", "revision"])]);
   const requestId = stocktakeField("requestId", () => requiredText(payload.requestId, "请求编号", 120));
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,119}$/.test(requestId)) stocktakeFault("requestId", "请求编号必须为8-120位字母、数字或 ._:-");
   const reason = stocktakeField("reason", () => requiredText(payload.reason, "操作原因", 500));
   if (reason.length < 4) stocktakeFault("reason", "操作原因至少4个字符");
-  if (action === "create") return { action, requestId, reason, warehouseId: stocktakeField("warehouseId", () => positiveInteger(payload.warehouseId, "仓库")) };
+  if (action === "create") return { action, requestId, reason,
+    ...(Object.hasOwn(payload, "documentCustomValues") ? {documentCustomValues: stocktakeField("documentCustomValues", () => jsonRecord(payload.documentCustomValues, "单据自定义字段"))} : {}),
+    warehouseId: stocktakeField("warehouseId", () => positiveInteger(payload.warehouseId, "仓库")) };
   const id = stocktakeField("id", () => positiveInteger(payload.id, "盘点单")), revision = stocktakeField("revision", () => positiveInteger(payload.revision, "版本"));
   if (action === "cancel") return { action, requestId, reason, id, revision };
   if (action === "approve") {

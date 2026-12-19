@@ -1,7 +1,8 @@
-import { ensureDatabase, jsonError } from "../../../db/runtime";
+import { ensureDatabase } from "../../../db/runtime";
 import type { PostgresDatabase } from "../../../db/postgres-compat";
+import { readAiRoutes } from "../../../lib/ai-service-routing";
 import { encryptSecret } from "../../../lib/secrets";
-import { mapServiceConfig, parseServiceConfigPayload } from "../../../lib/service-configs";
+import { serviceConfigError, mapServiceConfig, parseServiceConfigPayload } from "../../../lib/service-configs";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../lib/auth";
 
 export async function GET(request: Request) {
@@ -14,9 +15,9 @@ export async function GET(request: Request) {
     const result = await db.prepare(`SELECT * FROM service_configs
       WHERE company_id=? AND service_type='vision_ai'
       ORDER BY enabled DESC,updated_at DESC,id DESC`).bind(companyId).all<Record<string, unknown>>();
-    return Response.json({ configs: result.results.map(mapServiceConfig) });
+    return Response.json({ configs: result.results.map(mapServiceConfig), routing: await readAiRoutes(db, companyId) });
   } catch (error) {
-    return jsonError(error, "AI 服务配置加载失败");
+    return serviceConfigError(error, "AI 服务配置加载失败");
   }
 }
 
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
 
     if (payload.apiKey !== undefined && typeof payload.apiKey !== "string") return Response.json({ error: "API Key 格式无效" }, { status: 400 });
     const apiKey = typeof payload.apiKey === "string" ? payload.apiKey.trim() : "";
+    if (/[\r\n\0]/.test(apiKey)) return Response.json({ error: "API Key 格式无效" }, { status: 400 });
     if (apiKey.length > 8192) return Response.json({ error: "API Key 长度超出限制" }, { status: 400 });
     const apiKeyEncrypted = apiKey ? await encryptSecret(apiKey) : "";
     const values = parsed.value;
@@ -59,11 +61,11 @@ export async function POST(request: Request) {
       if (!created) throw new Error("服务配置创建失败");
       return Response.json({ config: mapServiceConfig(created) }, { status: 201 });
     } catch (error) {
-      if (isUniqueConstraintError(error)) return Response.json({ error: "同一公司只能启用一个智能采集服务" }, { status: 409 });
+      if (isUniqueConstraintError(error)) return Response.json({ error: "AI 服务已存在，请刷新后重试" }, { status: 409 });
       throw error;
     }
   } catch (error) {
-    return jsonError(error, "AI 服务配置保存失败");
+    return serviceConfigError(error, "AI 服务配置保存失败");
   }
 }
 

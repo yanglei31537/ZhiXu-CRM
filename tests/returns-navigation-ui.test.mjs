@@ -29,7 +29,12 @@ function harness(component = "ReturnTraceLinks", props = {}) {
     useEffect(effect, deps) { const index = cursor++, previous = slots[index]; if (!previous || !same(previous.deps, deps)) effects.push(() => { previous?.cleanup?.(); slots[index] = { deps, cleanup: effect() }; }); },
     useCallback(callback, deps) { const index = cursor++; if (!slots[index] || !same(slots[index].deps, deps)) slots[index] = { deps, callback }; return slots[index].callback; },
   };
-  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": dates,
+  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons,
+    "./BusinessFields": {
+      BusinessFields: Symbol("business-fields"), BusinessValues: Symbol("business-values"),
+      businessFieldPayload: form => form?.businessFields ? { businessFields: form.businessFields } : {},
+    },
+    "../../lib/business-date": dates,
     "./OperationsExportButton": { default: Symbol("export") }, "./ConfigurableDataTable": { default: Symbol("table") }, "./ModalLayer": { default: Symbol("portal") },
     "./useDialogDismissGuard": { useDialogDismissGuard: () => ({ captureProps: {}, requestClose() {} }) },
     "./PurchasingPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) }, "./ReturnsPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) },

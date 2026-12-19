@@ -2,14 +2,14 @@ import { randomUUID } from "node:crypto";
 import type { PostgresDatabase, PostgresBindValue } from "../db/postgres-compat";
 import { AuthError } from "./auth";
 import { businessToday } from "./business-date";
-import { assertOnlyKeys, enumValue, optionalPositiveInteger, optionalText, plainObject, positiveInteger, requiredText, safeAuditJson } from "./enterprise-api-security";
+import { assertOnlyKeys, enumValue, jsonRecord, jsonRecordForResponse, protectLoadedCustomValues, optionalPositiveInteger, optionalText, plainObject, positiveInteger, requiredText, safeAuditJson } from "./enterprise-api-security";
 import { purchaseRequestFingerprint } from "./purchasing-input";
 import { QUOTATION_ACTIONS, QUOTATION_STATUSES, quotationDate, quotationLine, quotationRate, quotationTotals } from "./quotation-input";
 
 type Db = PostgresDatabase; type Row = Record<string, unknown>;
 export type QuotationActor = { id: number; displayName: string; canApprove: boolean };
 const BASE = ["companyId", "action", "requestId", "id", "revision", "reason"];
-const EDIT_FIELDS = ["customerId", "orgUnitId", "opportunityId", "quoteDate", "validUntil", "taxRate", "notes", "lines"];
+const EDIT_FIELDS = ["customerId", "orgUnitId", "opportunityId", "quoteDate", "validUntil", "taxRate", "notes", "lines", "customValues"];
 const quoteSelect = `SELECT q.*,q.tax_rate::text AS tax_rate,c.name AS customer_name,g.name AS customer_group_name,u.name AS org_unit_name,
   p.title AS opportunity_title,cu.display_name AS created_by,au.display_name AS approved_by,o.order_number AS converted_order_number,
   (SELECT COALESCE(SUM(l.amount_including_tax),0)::text FROM sales_quotation_lines l WHERE l.quotation_id=q.id AND l.company_id=q.company_id) AS amount_including_tax,
@@ -34,7 +34,7 @@ export async function getQuotations(db: Db, companyId: number, params: URLSearch
   if (query) { where += " AND (q.quote_number ILIKE ? OR c.name ILIKE ?)"; bindings.push(`%${query}%`, `%${query}%`); }
   const count = await db.prepare(`SELECT COUNT(*)::integer AS total FROM sales_quotations q JOIN customers c ON c.id=q.customer_id AND c.company_id=q.company_id WHERE ${where}`).bind(...bindings).first<Row>();
   const records = await db.prepare(`${quoteSelect} WHERE ${where} ORDER BY q.quote_date DESC,q.id DESC LIMIT ? OFFSET ?`).bind(...bindings, pageSize, (page - 1) * pageSize).all<Row>();
-  return { quotations: records.results.map(mapQuote), total: Number(count?.total ?? 0), page, pageSize, options };
+  return { quotations: await Promise.all(records.results.map(async row => ({ ...mapQuote(row), customValues: await jsonRecordForResponse(row.custom_values_json) }))), total: Number(count?.total ?? 0), page, pageSize, options };
 }
 async function getOptions(db: Db, companyId: number, params: URLSearchParams) {
   const productQuery = optionalText(params.get("productQuery"), "商品搜索", 120), customerQuery = optionalText(params.get("customerQuery"), "客户搜索", 120);
@@ -64,19 +64,47 @@ async function getOptions(db: Db, companyId: number, params: URLSearchParams) {
     units: units.results.map(row => ({ id: Number(row.id), name: String(row.name), code: String(row.code) })),
     opportunities: opportunities.results.map(row => ({ id: Number(row.id), title: String(row.title) })) };
 }
-export async function getQuotation(db: Db, companyId: number, id: number, history = false) {
+// Keep the protected objects intact in both immutable snapshots and idempotency receipts.
+// Only the authorized response path opens the fields, never the customer-facing document.
+async function storedQuotation(db: Db, companyId: number, id: number) {
   const quote = await db.prepare(`${quoteSelect} WHERE q.company_id=? AND q.id=?`).bind(companyId, id).first<Row>();
   if (!quote) throw new AuthError("报价不存在或不属于当前公司", 404, "quotation_not_found");
   const lines = await db.prepare(`SELECT *,quantity::text AS quantity,unit_price::text AS unit_price,tax_rate::text AS tax_rate,
     amount_excluding_tax::text AS amount_excluding_tax,tax_amount::text AS tax_amount,amount_including_tax::text AS amount_including_tax
     FROM sales_quotation_lines WHERE company_id=? AND quotation_id=? ORDER BY line_number`).bind(companyId, id).all<Row>();
-  const versions = history ? await db.prepare(`SELECT v.revision,v.action,v.reason,v.snapshot_json,v.created_at,u.display_name AS actor FROM sales_quotation_versions v
-    JOIN users u ON u.id=v.actor_user_id WHERE v.company_id=? AND v.quotation_id=? ORDER BY revision DESC LIMIT 100`).bind(companyId, id).all<Row>() : { results: [] as Row[] };
-  return { ...mapQuote(quote), lines: lines.results.map(line => ({ id: Number(line.id), lineNumber: Number(line.line_number), productId: Number(line.product_id), productCode: String(line.product_code),
+  const labels: Record<string, string> = {}, lineLabels: Record<string, string> = {};
+  const catalog = await db.prepare(`SELECT field_key,label,entity_type FROM custom_field_definitions
+    WHERE company_id=? AND entity_type IN ('quotation','quotation_item') ORDER BY sort_order,id`).bind(companyId).all<Row>();
+  for (const field of catalog.results) {
+    const map = field.entity_type === "quotation" ? labels : lineLabels;
+    map[String(field.field_key)] = String(field.label);
+  }
+  return { ...mapQuote(quote), customLabels: labels, lineCustomLabels: lineLabels,
+    customValues: quote.custom_values_json, lines: lines.results.map(line => ({ customValues: line.custom_values_json, id: Number(line.id), lineNumber: Number(line.line_number), productId: Number(line.product_id), productCode: String(line.product_code),
     productName: String(line.product_name), specification: String(line.specification), unit: String(line.unit), quantity: String(line.quantity), unitPrice: String(line.unit_price), taxRate: String(line.tax_rate),
-    amountIncludingTax: String(line.amount_including_tax), amountExcludingTax: String(line.amount_excluding_tax), taxAmount: String(line.tax_amount), notes: String(line.notes) })),
-    ...(history ? { versions: versions.results.map(row => ({ revision: Number(row.revision), action: String(row.action), reason: String(row.reason), actor: String(row.actor), createdAt: String(row.created_at),
-      snapshot: typeof row.snapshot_json === "string" ? JSON.parse(row.snapshot_json) : row.snapshot_json })) } : {}) };
+    amountIncludingTax: String(line.amount_including_tax), amountExcludingTax: String(line.amount_excluding_tax), taxAmount: String(line.tax_amount), notes: String(line.notes) })) };
+}
+
+type StoredQuotation = Awaited<ReturnType<typeof storedQuotation>>;
+async function quotationForResponse(quote: StoredQuotation) {
+  const lines = await Promise.all(quote.lines.map(async line => ({
+    ...line, customValues: await jsonRecordForResponse(line.customValues),
+  })));
+  return { ...quote, customValues: await jsonRecordForResponse(quote.customValues), lines };
+}
+
+export async function getQuotation(db: Db, companyId: number, id: number, history = false) {
+  const quote = await quotationForResponse(await storedQuotation(db, companyId, id));
+  if (!history) return quote;
+  const versions = await db.prepare(`SELECT v.revision,v.action,v.reason,v.snapshot_json,v.created_at,u.display_name AS actor FROM sales_quotation_versions v
+    JOIN users u ON u.id=v.actor_user_id WHERE v.company_id=? AND v.quotation_id=? ORDER BY revision DESC LIMIT 100`).bind(companyId, id).all<Row>();
+  const snapshots = [];
+  for (const row of versions.results) {
+    const stored = typeof row.snapshot_json === "string" ? JSON.parse(row.snapshot_json) : row.snapshot_json;
+    snapshots.push({ revision: Number(row.revision), action: String(row.action), reason: String(row.reason),
+      actor: String(row.actor), createdAt: String(row.created_at), snapshot: await quotationForResponse(stored as StoredQuotation) });
+  }
+  return { ...quote, versions: snapshots };
 }
 function mapQuote(row: Row) {
   return { id: Number(row.id), quoteNumber: String(row.quote_number), customerId: Number(row.customer_id), customerGroupId: Number(row.customer_group_id), customerName: String(row.customer_name),
@@ -101,7 +129,8 @@ export async function mutateQuotation(db: Db, companyId: number, actor: Quotatio
     const previous = await tx.prepare("SELECT request_hash,actor_user_id,response_json FROM sales_quotation_requests WHERE company_id=? AND request_id=?").bind(companyId, requestId).first<Row>();
     if (previous) {
       if (previous.request_hash !== hash || Number(previous.actor_user_id) !== actor.id) throw new AuthError("请求标识已用于其他操作，请刷新后重试", 409, "quotation_idempotency_conflict");
-      return { ...(typeof previous.response_json === "string" ? JSON.parse(previous.response_json) : previous.response_json as Row), replayed: true };
+      const receipt = typeof previous.response_json === "string" ? JSON.parse(previous.response_json) : previous.response_json as Row;
+      return { ...receipt, quotation: await quotationForResponse(receipt.quotation as StoredQuotation), replayed: true };
     }
     const before = action === "create" ? null : await tx.prepare("SELECT *,tax_rate::text AS tax_rate FROM sales_quotations WHERE company_id=? AND id=? FOR UPDATE").bind(companyId, positiveInteger(payload.id, "报价编号")).first<Row>();
     if (action !== "create" && !before) throw new AuthError("报价不存在或不属于当前公司", 404, "quotation_not_found");
@@ -136,14 +165,14 @@ export async function mutateQuotation(db: Db, companyId: number, actor: Quotatio
         }
       }
     }
-    const quote = await getQuotation(tx, companyId, id);
+    const quote = await storedQuotation(tx, companyId, id);
     await tx.prepare("INSERT INTO sales_quotation_versions(company_id,quotation_id,revision,action,reason,snapshot_json,actor_user_id) VALUES (?,?,?,?,?,?::jsonb,?)")
       .bind(companyId, id, quote.revision, action, reason, JSON.stringify(quote), actor.id).run();
     await tx.prepare("INSERT INTO audit_logs(company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)")
       .bind(companyId, actor.id, actor.displayName, action, "sales_quotation", String(id), safeAuditJson({ reason, quoteNumber: quote.quoteNumber, previousRevision: before?.revision ?? 0, revision: quote.revision, status: quote.status, orderId: quote.convertedOrderId, amountIncludingTax: quote.amountIncludingTax })).run();
     const response = { ok: true, quotation: quote, replayed: false };
     await tx.prepare("INSERT INTO sales_quotation_requests(company_id,request_id,request_hash,actor_user_id,response_json) VALUES (?,?,?,?,?::jsonb)").bind(companyId, requestId, hash, actor.id, JSON.stringify(response)).run();
-    return response;
+    return { ...response, quotation: await quotationForResponse(quote) };
   });
 }
 async function saveDraft(db: Db, companyId: number, actor: QuotationActor, body: Row, before: Row | null) {
@@ -154,9 +183,39 @@ async function saveDraft(db: Db, companyId: number, actor: QuotationActor, body:
   let taxRate: string; try { taxRate = quotationRate(body.taxRate); } catch (error) { throw new AuthError((error as Error).message, 400, "quotation_rate_invalid"); }
   const notes = optionalText(body.notes, "备注", 3000);
   if (!Array.isArray(body.lines) || !body.lines.length || body.lines.length > 200) throw new AuthError("报价需要 1 至 200 行商品", 400, "quotation_lines_invalid");
+  // A single catalogue lock covers both levels and up to 200 lines.
+  const { results: fields } = await db.prepare(`SELECT entity_type,field_key,label,data_type,required,options_json,validation_json
+    FROM custom_field_definitions WHERE company_id=? AND entity_type IN ('quotation','quotation_item')
+    AND status='active' ORDER BY sort_order,id FOR SHARE`).bind(companyId).all<Row>();
+  const headerFields = fields.filter(f => f.entity_type === "quotation");
+  const lineFields = fields.filter(f => f.entity_type === "quotation_item");
+  const supplied = jsonRecord(body.customValues,"报价单自定义字段");
+  const headerValues = await protectLoadedCustomValues(supplied, jsonRecord({
+    ...await jsonRecordForResponse(before?.custom_values_json), ...supplied,
+  }, "报价单自定义字段"), headerFields);
+  // A draft rewrite re-creates line IDs. Match against the original quote by ID before
+  // deletion so removing/reordering lines never moves archived data to another row.
+  const originals = new Map<number, unknown>();
+  if (before) {
+    const { results } = await db.prepare(`SELECT id,custom_values_json FROM sales_quotation_lines
+      WHERE company_id=? AND quotation_id=? FOR UPDATE`).bind(companyId,Number(before.id)).all<Row>();
+    for (const row of results) originals.set(Number(row.id),row.custom_values_json);
+  }
   const lines = [];
   for (let index = 0; index < body.lines.length; index++) {
-    const item = plainObject(body.lines[index], `第 ${index + 1} 行`); assertOnlyKeys(item, ["productId", "unit", "quantity", "unitPrice", "taxRate", "notes"]);
+    const item = plainObject(body.lines[index], `第 ${index + 1} 行`); assertOnlyKeys(item, ["id", "productId", "unit", "quantity", "unitPrice", "taxRate", "notes", "customValues"]);
+    const lineId = optionalPositiveInteger(item.id,"原报价行");
+    if (lineId && !originals.has(lineId)) throw new AuthError(`第 ${index+1} 行不属于该报价或已重复使用`,409,"quotation_line_conflict");
+    const previousValues = lineId ? await jsonRecordForResponse(originals.get(lineId)) : {};
+    if (lineId) originals.delete(lineId);
+    const submitted = jsonRecord(item.customValues,"报价明细自定义字段");
+    let customValues: string;
+    try {
+      customValues = await protectLoadedCustomValues(submitted, jsonRecord({...previousValues,...submitted},"报价明细自定义字段"),lineFields);
+    } catch (error) {
+      if (error instanceof AuthError) throw new AuthError(`第 ${index+1} 行 · ${error.message}`,error.status,error.code);
+      throw error;
+    }
     const productId = positiveInteger(item.productId, "商品");
     const product = await db.prepare("SELECT id,code,name,specification,unit FROM products WHERE company_id=? AND id=? AND status='active' FOR SHARE").bind(companyId, productId).first<Row>();
     if (!product) throw new AuthError(`第 ${index + 1} 行商品不存在、停用或不属于当前公司`, 409, "quotation_product_invalid");
@@ -167,22 +226,22 @@ async function saveDraft(db: Db, companyId: number, actor: QuotationActor, body:
       if (item.taxRate != null && quotationRate(item.taxRate) !== taxRate) throw new Error("同一报价须采用相同税率，不同税率请分别开单");
       amount = quotationLine(item.quantity, item.unitPrice, taxRate);
     } catch (error) { throw new AuthError(`第 ${index + 1} 行：${(error as Error).message}`, 400, "quotation_line_invalid"); }
-    lines.push({ productId, productCode: String(product.code), productName: String(product.name), specification: String(product.specification ?? ""), unit, notes: optionalText(item.notes, "行备注", 500), ...amount });
+    lines.push({ customValues, productId, productCode: String(product.code), productName: String(product.name), specification: String(product.specification ?? ""), unit, notes: optionalText(item.notes, "行备注", 500), ...amount });
   }
   try { quotationTotals(lines); } catch (error) { throw new AuthError((error as Error).message, 400, "quotation_total_invalid"); }
   let id: number;
   if (before) {
     id = Number(before.id);
     await db.prepare("DELETE FROM sales_quotation_lines WHERE company_id=? AND quotation_id=?").bind(companyId, id).run();
-    await db.prepare(`UPDATE sales_quotations SET customer_group_id=?,customer_id=?,org_unit_id=?,opportunity_id=?,quote_date=?,valid_until=?,tax_rate=?,notes=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE company_id=? AND id=?`)
-      .bind(Number(customer.customer_group_id), customerId, orgUnitId, opportunityId, quoteDate, validUntil, taxRate, notes, companyId, id).run();
+    await db.prepare(`UPDATE sales_quotations SET customer_group_id=?,customer_id=?,org_unit_id=?,opportunity_id=?,quote_date=?,valid_until=?,tax_rate=?,notes=?,custom_values_json=?::jsonb,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE company_id=? AND id=?`)
+      .bind(Number(customer.customer_group_id), customerId, orgUnitId, opportunityId, quoteDate, validUntil, taxRate, notes, headerValues, companyId, id).run();
   } else {
-    const created = await db.prepare(`INSERT INTO sales_quotations(company_id,quote_number,customer_group_id,customer_id,org_unit_id,opportunity_id,quote_date,valid_until,tax_rate,notes,created_by_user_id) VALUES (?,?,?,?,?,?,?,?,?,?,?) RETURNING id`)
-      .bind(companyId, `QT-${businessToday().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`, Number(customer.customer_group_id), customerId, orgUnitId, opportunityId, quoteDate, validUntil, taxRate, notes, actor.id).first<Row>();
+    const created = await db.prepare(`INSERT INTO sales_quotations(company_id,quote_number,customer_group_id,customer_id,org_unit_id,opportunity_id,quote_date,valid_until,tax_rate,notes,created_by_user_id,custom_values_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?::jsonb) RETURNING id`)
+      .bind(companyId, `QT-${businessToday().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`, Number(customer.customer_group_id), customerId, orgUnitId, opportunityId, quoteDate, validUntil, taxRate, notes, actor.id, headerValues).first<Row>();
     id = Number(created!.id);
   }
-  for (const [index, line] of lines.entries()) await db.prepare(`INSERT INTO sales_quotation_lines(company_id,quotation_id,line_number,product_id,product_code,product_name,specification,unit,quantity,unit_price,tax_rate,amount_excluding_tax,tax_amount,amount_including_tax,notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(companyId, id, index + 1, line.productId, line.productCode, line.productName, line.specification, line.unit, line.quantity, line.unitPrice, line.taxRate, line.amountExcludingTax, line.taxAmount, line.amountIncludingTax, line.notes).run();
+  for (const [index, line] of lines.entries()) await db.prepare(`INSERT INTO sales_quotation_lines(company_id,quotation_id,line_number,product_id,product_code,product_name,specification,unit,quantity,unit_price,tax_rate,amount_excluding_tax,tax_amount,amount_including_tax,notes,custom_values_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb)`)
+    .bind(companyId, id, index + 1, line.productId, line.productCode, line.productName, line.specification, line.unit, line.quantity, line.unitPrice, line.taxRate, line.amountExcludingTax, line.taxAmount, line.amountIncludingTax, line.notes, line.customValues).run();
   return id;
 }
 async function validateReferences(db: Db, companyId: number, customerId: number, orgUnitId: number | null, opportunityId: number | null) {

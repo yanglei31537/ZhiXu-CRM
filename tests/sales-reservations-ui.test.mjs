@@ -64,7 +64,12 @@ function harness(props = {}, override, component = "ReservationMutationDialog") 
   };
   const recovery = {};
   vm.runInNewContext(compile(recoverySource), { exports: recovery, Date, Error, CustomEvent, queueMicrotask, AbortController, AbortSignal, window: surface, fetch: fetcher, require: name => name === "react" ? react : name === "../../lib/pending-operation" ? pendingModel : assert.fail(name) });
-  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/sales-reservations-model": model, "./SalesReservationsPage.module.css": { default: new Proxy({}, { get: (_, key) => String(key) }) }, "./ConfigurableDataTable": { default: Symbol("table") }, "./BusinessFormModal": { default: Symbol("modal") }, "./ModalLayer": { notifyWorkspaceFormSaved(element) { element.saved = (element.saved ?? 0) + 1; }, notifyWorkspaceNavigation() { navigation.push("navigation"); } }, "./usePendingOperationRecovery": recovery, "./PendingOperationRecoveryNotice": { default: Symbol("notice") } };
+  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons,
+    "./BusinessFields": {
+      BusinessFields: Symbol("business-fields"), BusinessValues: Symbol("business-values"),
+      businessFieldPayload: form => form?.businessFields ? { businessFields: form.businessFields } : {},
+    },
+    "../../lib/sales-reservations-model": model, "./SalesReservationsPage.module.css": { default: new Proxy({}, { get: (_, key) => String(key) }) }, "./ConfigurableDataTable": { default: Symbol("table") }, "./BusinessFormModal": { default: Symbol("modal") }, "./ModalLayer": { notifyWorkspaceFormSaved(element) { element.saved = (element.saved ?? 0) + 1; }, notifyWorkspaceNavigation() { navigation.push("navigation"); } }, "./usePendingOperationRecovery": recovery, "./PendingOperationRecoveryNotice": { default: Symbol("notice") } };
   const exports = {}, currentProps = { companyId: 5, actorId: 9, currentUserId: 9, permissions, mode: "reserve", sourceId: 10, canWrite: true, onSaved() {}, onBusy() {}, onClose() {}, reservationId: 55, refresh: 0, ...props };
   vm.runInNewContext(compile(source) + "\nexports.test={SalesReservationsPage,ReservationsWorkspace,ReservationMutationDialog,ReservationDetails,OrderPicker,checkedList,checkedHeader,checkedEvents,checkedMutation,checkedOrderDetail,checkedQuantity,RecoveryProbe:props=>require('./usePendingOperationRecovery').usePendingOperationRecovery({userId:props.currentUserId,companyId:props.companyId,module:'sales_fulfillment'},{onRecovered:props.onChanged})};", { exports, Date, Intl, Error, BigInt, AbortController, AbortSignal, URLSearchParams, crypto: webcrypto, fetch: fetcher, window: surface, require: name => { assert.ok(name in dependencies, `unexpected import ${name}`); return dependencies[name]; } });
   return { calls, storage, surface, navigation, api: exports.test, modalType: dependencies["./BusinessFormModal"].default, tableType: dependencies["./ConfigurableDataTable"].default, noticeType: dependencies["./PendingOperationRecoveryNotice"].default,
@@ -79,6 +84,19 @@ async function prepare(h, mode = "reserve") {
   if (mode === "reserve") { change(field(tree, "订单商品行"), "20"); tree = h.draw(); h.flush(); change(field(tree, "预占仓库"), "7"); tree = h.draw(); h.flush(); change(field(tree, "实际库存批次"), "66"); tree = h.draw(); h.flush(); }
   change(field(tree, "本次数量"), "2.000001"); change(field(tree, "操作原因"), "合成操作核对依据"); tree = h.draw(); h.flush(); field(tree, "确认操作范围").props.onChange({ target: { checked: true } }); tree = h.draw(); h.flush(); return tree;
 }
+
+test("only a new stock reservation submits the form's custom fields", async () => {
+  const businessFields = { reserve_slot: "A2", sample: false };
+  for (const mode of ["reserve", "release"]) {
+    const h = harness({ mode, sourceId: mode === "reserve" ? 10 : 55 });
+    const tree = await prepare(h, mode), submitted = event();
+    submitted.currentTarget.businessFields = businessFields;
+    form(tree).props.onSubmit(submitted);
+    await tick();
+    assert.equal(posts(h).length, 1);
+    assert.deepEqual(posts(h)[0].body.businessFields, mode === "reserve" ? businessFields : undefined);
+  }
+});
 
 for (const mode of ["reserve", "release"]) {
   test(`${mode}: actual submit verifies receipt, synchronously locks, saves form and awaits refresh`, async () => {

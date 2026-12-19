@@ -28,8 +28,9 @@
 .error .link { margin-left: auto; flex-shrink: 0; color: #a1352d; }
 .modal { width: min(1160px, calc(100vw - 36px)); max-height: calc(100dvh - 40px); padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .modalTitle { flex: 0 0 auto; padding: 18px 22px; margin: 0; border-bottom: 1px solid #e5eaf0; }
-.modalTitle h2 { font-size: 18px; }
-.modalBody { overflow: auto; padding: 20px 22px 0; min-height: 0; }
+.modalTitle h2 { min-width: 0; overflow-wrap: anywhere; font-size: 18px; }
+.modalTitle > button { flex: none; }
+.modalBody { min-width: 0; overflow: auto; scroll-padding-bottom: 82px; padding: 20px 22px 0; min-height: 0; }
 .fieldset { padding: 0; margin: 0; border: 0; min-width: 0; }
 .fieldset:disabled { opacity: .75; }
 .fieldError { display: block; margin-top: 4px; font-size: 11px; line-height: 1.4; color: #b63e36; white-space: normal; }
@@ -46,10 +47,11 @@
 .editTable th:nth-child(4) { width: 130px; }
 .editTable td { vertical-align: top; padding: 10px 8px; }
 .editTable input, .editTable select { width: 100%; min-height: 35px; border: 1px solid #dce3ec; border-radius: 6px; background: #fff; color: #354359; padding: 6px 8px; font-size: 12px; }
+.editTable th, .editTable td { overflow-wrap: anywhere; }
 .editTable small { display: block; margin: 4px 0 0; }
 .stockBreakdown { display: grid; gap: 4px; font-size: 11px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .stockBreakdown strong { color: #2864dc; }
-.footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; padding: 16px 0; border-top: 1px solid #e5eaf0; position: sticky; bottom: 0; background: #fff; z-index: 2; }
+.footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 18px; padding: 16px 0; border-top: 1px solid #e5eaf0; position: sticky; bottom: 0; background: #fff; z-index: 2; }
 .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid #e4e9ef; border-radius: 8px; overflow: hidden; margin-bottom: 16px; }
 .summary > div { display: flex; flex-direction: column; gap: 6px; padding: 13px; background: #f9fbfd; border-right: 1px solid #e4e9ef; border-bottom: 1px solid #e4e9ef; min-width: 0; }
 .summary > div:nth-child(4n) { border-right: 0; }
@@ -85,4 +87,10 @@
   .pagination { justify-content: flex-start; }
   .error { flex-wrap: wrap; }
   .mapping { grid-template-columns: 1fr; }
+}
+/* Short windows need the whole body for editing. Keep actions in document flow. */
+@media (max-height: 600px) {
+  .modalTitle { padding: 10px 14px; }
+  .modalBody { padding: 12px 14px 0; scroll-padding-bottom: 8px; }
+  .footer { position: static; margin-top: 12px; padding: 10px 0; }
 }

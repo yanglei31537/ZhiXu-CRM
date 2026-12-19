@@ -124,7 +124,9 @@ test("every private API is authenticated and every mutation checks its origin", 
     assert.match(handler, /requireCompanyPermission\(request, companyId, "products.read"\)/);
   }
   assert.ok(productionWrite.indexOf("requireMutationOrigin(request)") < productionWrite.indexOf("await request.json()"));
-  assert.ok(productionWrite.indexOf("await requireCompanyPermission(") < productionWrite.indexOf("await mutateProduction("));
+  const lastGuard = productionWrite.lastIndexOf("await requireCompanyPermission(");
+  assert.ok(lastGuard >= 0 && lastGuard < productionWrite.indexOf("await mutateWithFields("));
+  assert.match(productionWrite, /await mutateWithFields\(await ensureDatabase\(\), companyId, entity, payload,[^\n]+\s*\(tx, base\) => mutateProduction\(tx, companyId, auth\.user, base\)/);
   assert.match(productionWrite, /"create_bom", "revise_bom", "copy_bom", "archive_bom"[\s\S]*"products.write"/);
   assert.match(productionWrite, /else await requireCompanyPermission\(request, companyId, "inventory.write"\)/);
   assert.match(productionWrite, /\["approve", "issue", "complete", "return_all_and_close"\]\.includes\(action\)[\s\S]*"inventory.approve"/);
@@ -154,6 +156,17 @@ test("every private API is authenticated and every mutation checks its origin", 
       assert.match(content, /import \{ operationRecoveryPost \} from "\.\.\/\.\.\/\.\.\/lib\/operation-recovery-http"/);
       assert.match(content, /return operationRecoveryPost\(request\)/);
       guardedContent += recoveryGuard;
+    }
+    if (relative === path.join("app", "api", "products", "filter", "route.ts")) {
+      assert.equal(content.replace(/^\/\/.*$/gm, "").trim(), 'export { GET as POST } from "../route";');
+      const catalog = await source("app/api/products/route.ts");
+      const get = catalog.slice(catalog.indexOf("export async function GET"), catalog.indexOf("export async function POST"));
+      assert.match(get, /requireCompanyPermission\(request, companyId, entity === "suppliers" \? "suppliers.read" : "products.read"\)/);
+      assert.match(get, /const filtering = request\.method === "POST";\s*if \(filtering\) \{\s*requireMutationOrigin\(request\);\s*if \(entity === "all"\) throw/);
+      const guards = ["await requireCompanyPermission(", "requireMutationOrigin(request)", "engine.readFilterRequest(request)", "engine.selectCatalog(db,{...source,companyId}"];
+      const offsets = guards.map(marker => get.indexOf(marker));
+      assert.ok(offsets.every((offset, i) => offset >= 0 && (!i || offset > offsets[i - 1])));
+      guardedContent += get;
     }
     if (relative === path.join("app", "api", "production", "route.ts")) {
       assert.match(content.trim(), /^export \{ GET, POST \} from "\.\.\/\.\.\/\.\.\/lib\/production-api";$/);
@@ -280,7 +293,10 @@ test("order and review mutations cannot bypass invoice RBAC or persist arbitrary
     "actual receipts and payments require the dedicated company finance permission");
   assert.match(settlementRoute, /"pay", "reverse_payment", "refund", "reverse_refund"/,
     "settlement routes must expose real ledger events rather than a payment-status setter");
-  assert.match(settlementRoute, /mutateSettlements\(await ensureDatabase\(\), companyId, auth\.user, payload\)/,
+  const postSettlement = settlementRoute.slice(settlementRoute.indexOf("export async function POST"));
+  const financeGuard = postSettlement.lastIndexOf("await requireCompanyPermission(");
+  assert.ok(financeGuard >= 0 && financeGuard < postSettlement.indexOf("await mutateWithFields("));
+  assert.match(postSettlement, /await mutateWithFields\(await ensureDatabase\(\), companyId, fields, payload, key,\s*\(tx, base\) => mutateSettlements\(tx, companyId, auth\.user, base\)/,
     "authorized finance events must execute through the company-scoped settlement service");
   assert.match(settlementService, /if \(bill\.order_id\) await syncOrderPaymentStatus\(tx, companyId, Number\(bill\.order_id\)\)/,
     "receipt posting must synchronize order status inside the same ledger transaction");

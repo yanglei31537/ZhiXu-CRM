@@ -26,6 +26,8 @@ function hooks(fetch = async () => { throw new Error("unexpected fetch"); }) {
   };
   const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": business, "../../lib/crm-input": inputs,
     "./CrmPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) },
+    "./CustomFieldValuesEditor": { default: Symbol("custom fields"), useCustomFieldDefinitions: (companyId,entityType) => ({companyId,entityType, fields:[], ready:true }) },
+    "./CustomerInbox": { default: Symbol("customer inbox") },
     "./ConfigurableDataTable": { default: Symbol("configurable table") },
     "./CustomerInbox": { default: Symbol("customer inbox") },
     "./GuardedModalLayer": { default: Symbol("guarded modal"), notifyWorkspaceFormSaved(form) { form.savedEvents = (form.savedEvents ?? 0) + 1; } },

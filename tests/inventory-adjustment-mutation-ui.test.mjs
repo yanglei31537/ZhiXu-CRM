@@ -48,6 +48,8 @@ function harness(props = {}, override) {
   const custom = { ready: true, fields: [], error: "", retry() {} };
   const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": dates, "../../lib/inventory-adjustment-ui": responseCheck,
     "./ModalLayer": { default: Symbol("portal") }, "./InventoryLedgerTable": { default: Symbol("ledger") },
+    "./ConfigurableDataTable": { default: Symbol("data-table") }, "./InlineFieldSettings": { FieldSetupButton: Symbol("field-setup") },
+    "./CatalogFilter": { default: Symbol("catalog-filter") },
     "./EmployeeAccountDialog": { default: Symbol("employee-account-dialog") },
     "./GuardedModalLayer": { notifyWorkspaceFormSaved(form) { form.saved = (form.saved ?? 0) + 1; } },
     "./useDialogDismissGuard": { useDialogDismissGuard: () => ({ captureProps: {}, requestClose() {} }) },

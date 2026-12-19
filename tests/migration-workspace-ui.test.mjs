@@ -11,6 +11,7 @@ import * as icons from "lucide-react";
 
 const source = await readFile(new URL("../app/components/MigrationWorkspace.tsx", import.meta.url), "utf8");
 const customSource = await readFile(new URL("../app/components/CustomFieldValuesEditor.tsx", import.meta.url), "utf8");
+const fieldsSource = await readFile(new URL("../app/components/BusinessFields.tsx", import.meta.url), "utf8");
 const compile = text => ts.transpileModule(text, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const css = { default: new Proxy({}, { get: (_target, key) => String(key) }) };
 class TestFormData extends FormData {
@@ -18,15 +19,19 @@ class TestFormData extends FormData {
 }
 function load(react = React, fetch = async () => { throw new Error("unexpected fetch"); }) {
   const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "./MigrationWorkspace.module.css": css,
+    "./InlineFieldSettings": { FieldSetupButton: () => null },
     "./HistoricalOrderMigrationPanel": { default: () => null },
     "./SheetDesk": { default: () => React.createElement("div", null, "大表处理") },
     "./GuardedModalLayer": { default: ({ children }) => React.createElement("div", null, children), notifyWorkspaceFormSaved(form) { form.savedEvents = (form.savedEvents || 0) + 1; } } };
   const custom = {};
   vm.runInNewContext(compile(customSource), { exports: custom, require: name => dependencies[name] });
   dependencies["./CustomFieldValuesEditor"] = custom;
+  const business = {};
+  vm.runInNewContext(compile(fieldsSource), { exports: business, Error, FormData: TestFormData, require: name => dependencies[name] });
+  dependencies["./BusinessFields"] = business;
   const exports = {};
   vm.runInNewContext(compile(source) + "\nexports.testing = { valueText, booleanInputValue, recordsUrl, canCommitRecord, recoverableAnalysis, request, useMutation, useRecordRequest, ProjectForm, UploadForm, RecordForm, MappingForm, ValidateForm, CommitForm, Pager, Workspace };", {
-    exports, Date, URLSearchParams, AbortController, FormData: TestFormData, File, crypto: webcrypto, console,
+    exports, Date, Error, URLSearchParams, AbortController, FormData: TestFormData, File, crypto: webcrypto, console,
     fetch, require: name => { assert.ok(name in dependencies, `unexpected import ${name}`); return dependencies[name]; },
   });
   return exports;
@@ -49,7 +54,7 @@ function hooks(fetch) {
 }
 function nodes(node) { if (!node || typeof node !== "object") return []; if (Array.isArray(node)) return node.flatMap(nodes); return [node, ...nodes(node.props?.children)]; }
 const find = (tree, type, predicate = () => true) => { const node = nodes(tree).find(n => n.type === type && predicate(n.props)); assert.ok(node, `missing ${type}`); return node; };
-const event = entries => ({ preventDefault() {}, currentTarget: { entries, checkValidity: () => true } });
+const event = entries => ({ preventDefault() {}, currentTarget: { entries, checkValidity: () => true, querySelector: () => null } });
 const baseRow = { id: 17, fileId: "FILE_1", sourceSheet: "商品", sourceRowNumber: 3, entityType: "product", externalKey: "SRC-17", rawValues: { 商品名: "测试零件" }, normalized: { code: "P17", name: "测试零件", unit: "件" }, customValues: {}, revision: 2, status: "ready", decision: "create", targetId: null, issues: [], result: null, suggestedTarget: null };
 const fields = [{ entityType: "product", fields: ["code", "name", "unit"], customFields: [] }];
 const context = { record: baseRow, projectRevision: 7, fields, editable: true };
@@ -136,6 +141,29 @@ test("warehouse normalized 1 and 0 remain selected after reopening a correction"
 test("mapping entity choices cannot move a product file into employee or historical order modules", () => {
   const html = render(components.testing.MappingForm, { ...formProps, data: { ...mappingData, fields: [...fields, { entityType: "employee", fields: [], customFields: [] }, { entityType: "order", fields: [], customFields: [] }] }, fileId: "FILE_1", fileModule: "products" });
   assert.match(html, /value="product"/); assert.doesNotMatch(html, /value="employee"|value="order"/);
+});
+
+test("project-specific fields require a loaded schema and stay separate from file mappings and modules", async () => {
+  const calls = [], saved = [];
+  const h = hooks(async (url, init) => { calls.push({ url, body: JSON.parse(init.body) }); return ok({ project: { id: "MIG_42" } }); });
+  const props = { companyId: 5, modules: ["products", "orders"], onClose() {}, onSaved: id => saved.push(id) };
+  const tree = h.run(h.loaded.testing.ProjectForm, props);
+  const editor = nodes(tree).find(n => n.type?.name === "BusinessFields");
+  assert.equal(editor?.props.companyId, 5);
+  assert.equal(editor?.props.entityType, "migration_project");
+  const submit = find(tree, "form").props.onSubmit;
+  const form = event([["name", "第一次迁移"], ["moduleTypes", "products"], ["business_field_confirmed", "false"],
+    ["business_field_legacy_system", "A"], ["business_field_legacy_system", "B"], ["business_field_extra", "ignored"]]);
+  const dataset = { businessFieldSchema: "" };
+  form.currentTarget.querySelector = selector => selector === "[data-business-field-schema]" ? { dataset } : null;
+  await submit(form);
+  assert.equal(calls.length, 0);
+  assert.ok(h.slots.some(value => typeof value === "string" && value.includes("自定义字段加载")));
+  dataset.businessFieldSchema = JSON.stringify([{ fieldKey: "confirmed", dataType: "boolean" }, { fieldKey: "legacy_system", dataType: "multi_select" }]);
+  await submit(form);
+  assert.deepEqual(calls, [{ url: "/api/migrations/projects", body: { companyId: 5, name: "第一次迁移",
+    description: null, sourceProvider: null, moduleTypes: ["products"], businessFields: { confirmed: false, legacy_system: ["A", "B"] } } }]);
+  assert.deepEqual(saved, ["MIG_42"]);
 });
 
 test("new project validation stays inline and sends only explicit module choices", async () => {

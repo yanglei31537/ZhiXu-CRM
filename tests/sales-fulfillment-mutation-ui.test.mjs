@@ -71,7 +71,13 @@ function harness(props = {}, override, component = "SalesFulfillmentWorkspace") 
   const recoveryModule = {};
   vm.runInNewContext(compile(recoverySource), { exports: recoveryModule, Date, Error, CustomEvent, queueMicrotask, AbortController, AbortSignal, window: windowSurface, fetch: fetcher,
     require: name => name === "react" ? react : name === "../../lib/pending-operation" ? pendingStorage : assert.fail(name) });
-  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/business-date": dates,
+  const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons,
+    "./InlineFieldSettings": { FieldSetupButton: Symbol("field-setup") },
+    "./BusinessFields": {
+      BusinessFields: Symbol("business-fields"), BusinessValues: Symbol("business-values"),
+      businessFieldPayload: form => form?.businessFields ? { businessFields: form.businessFields } : {},
+    },
+    "../../lib/business-date": dates,
     "./SalesFulfillmentPage.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) }, "./ConfigurableDataTable": { default: Symbol("table") }, "./OperationsExportButton": { default: Symbol("export") },
     "./ModalLayer": { default: Symbol("portal"), notifyWorkspaceNavigation() { navigationEvents.push("navigate"); } }, "./useDialogDismissGuard": guard, "./BusinessFormModal": { default: Symbol("businessFormModal") },
     "./GuardedModalLayer": { notifyWorkspaceFormSaved(element) { element.saved = (element.saved ?? 0) + 1; } },

@@ -1,3 +1,5 @@
+import { updateCustomerFields } from "../../../../lib/customer-custom-values";
+import { jsonRecordForResponse } from "../../../../lib/enterprise-api-security";
 import { ensureDatabase, jsonError } from "../../../../db/runtime";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../lib/auth";
 import { bankAccountForResponse } from "../../../../lib/secrets";
@@ -30,6 +32,7 @@ export async function GET(request: Request, context: RouteContext) {
     ]);
     const revealBankAccount = auth.permissions.includes("customers.write") || auth.permissions.includes("invoices.request");
     const entities = await Promise.all(entityResult.results.map(async row => ({
+      customValues: await jsonRecordForResponse(row.custom_values),
       id: Number(row.id), groupId: Number(row.customer_group_id), code: String(row.code), name: String(row.name),
       taxNumber: String(row.tax_number ?? ""), contactName: String(row.contact_name ?? ""), contactPhone: String(row.contact_phone ?? ""),
       status: String(row.status), isPrimary: Number(row.is_primary) === 1,
@@ -42,15 +45,17 @@ export async function GET(request: Request, context: RouteContext) {
       id: Number(row.id), parent_id: row.parent_id == null ? null : Number(row.parent_id), name: String(row.name),
       customer_id: Number(row.customer_id), customer_name: String(row.customer_name),
     })), true);
-    const units = unitResult.results.map(row => ({
+    const units = await Promise.all(unitResult.results.map(async row => ({
+      customValues: await jsonRecordForResponse(row.custom_values),
       id: Number(row.id), groupId: Number(row.customer_group_id), customerId: Number(row.customer_id),
       parentId: row.parent_id == null ? null : Number(row.parent_id), code: String(row.code), name: String(row.name),
       unitType: String(row.unit_type), status: String(row.status), revision: Number(row.revision),
       sortOrder: Number(row.sort_order), fullPath: paths.get(Number(row.id)) ?? String(row.name),
       createdAt: String(row.created_at), updatedAt: String(row.updated_at),
-    }));
+    })));
     return Response.json({
       group: {
+        customValues: await jsonRecordForResponse(group.custom_values),
         id, companyId: Number(group.company_id), code: String(group.code), name: String(group.name), status: String(group.status),
         revision: Number(group.revision), primaryCustomerId: Number(entities.find(entity => entity.isPrimary && entity.status !== "archived")?.id ?? 0) || null,
         entityCount: entities.length, unitCount: units.length, orderCount: Number(group.order_count ?? 0),
@@ -84,16 +89,16 @@ export async function PUT(request: Request, context: RouteContext) {
     const before = { code: String(existing.code), name: String(existing.name), status: String(existing.status) };
     const after = { ...before, code, name };
     const changedFields = Object.keys(after).filter(field => before[field as keyof typeof before] !== after[field as keyof typeof after]);
-    if (!changedFields.length) return Response.json({ error: "客户归属公司资料没有发生变化" }, { status: 400 });
     const outcome = await db.transaction(async transaction => {
-      const locked = await transaction.prepare("SELECT revision FROM customer_groups WHERE id=? AND company_id=? FOR UPDATE")
-        .bind(id, companyId).first<{ revision: number }>();
+      const locked = await transaction.prepare("SELECT revision,custom_values FROM customer_groups WHERE id=? AND company_id=? FOR UPDATE")
+        .bind(id, companyId).first<{ revision: number; custom_values: unknown }>();
       if (!locked || Number(locked.revision) !== revision) return "conflict" as const;
       const duplicate = await transaction.prepare("SELECT id FROM customer_groups WHERE company_id=? AND code=? AND id<>?")
         .bind(companyId, code, id).first();
       if (duplicate) return "duplicate" as const;
-      const updated = await transaction.prepare(`UPDATE customer_groups SET code=?,name=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
-        WHERE id=? AND company_id=? AND revision=? RETURNING revision`).bind(code, name, id, companyId, revision).first<{ revision: number }>();
+      const customValues = await updateCustomerFields(transaction, companyId, "customer_group", locked.custom_values, payload.customValues, changedFields);
+      const updated = await transaction.prepare(`UPDATE customer_groups SET code=?,name=?,custom_values=?::jsonb,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+        WHERE id=? AND company_id=? AND revision=? RETURNING revision`).bind(code, name, customValues, id, companyId, revision).first<{ revision: number }>();
       if (!updated) return "conflict" as const;
       await transaction.prepare("INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)")
         .bind(companyId, auth.user.id, auth.user.displayName, "correct", "customer_group", String(id), JSON.stringify({ reason, changedFields, before, after, previousRevision: revision, nextRevision: Number(updated.revision) })).run();

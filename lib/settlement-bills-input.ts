@@ -34,11 +34,12 @@ export function parseSettlementBillsQuery(params: URLSearchParams): SettlementBi
   if (rawQ.length > 120 || /[\u0000-\u001f\u007f]/.test(rawQ)) invalid("搜索词过长或含无效字符");
   let direction = enumeration(params, "direction", ["receivable", "payable"] as const);
   const status = enumeration(params, "status", ["open", "partial", "settled", "refund_due", "cancelled"] as const);
-  const sourceType = enumeration(params, "sourceType", ["sales_order", "purchase_receipt"] as const);
+  const sourceType = enumeration(params, "sourceType", ["sales_order", "purchase_receipt", "module_record"] as const);
   const customerId = params.has("customerId") ? integer(params.get("customerId"), "客户") : null;
   const supplierId = params.has("supplierId") ? integer(params.get("supplierId"), "供应商") : null;
   const sourceId = params.has("sourceId") ? integer(params.get("sourceId"), "来源单据") : null;
   if (sourceId && !sourceType) invalid("来源单据编号必须同时指定来源类型");
+  if (sourceType === "module_record" && (customerId || supplierId)) invalid("自定义功能的往来记录没有绑定客户或供应商编号");
   if (customerId && supplierId) invalid("不能同时筛选客户和供应商");
   if (customerId && (direction === "payable" || sourceType === "purchase_receipt")) invalid("客户筛选仅适用于销售应收");
   if (supplierId && (direction === "receivable" || sourceType === "sales_order")) invalid("供应商筛选仅适用于采购应付");

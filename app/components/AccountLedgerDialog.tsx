@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, RefreshCw, X } from "lucide-react";
 import ModalLayer from "./ModalLayer";
+import { BusinessValues } from "./BusinessFields";
 import ConfigurableDataTable from "./ConfigurableDataTable";
 import { useDialogDismissGuard } from "./useDialogDismissGuard";
 import { isStrictCalendarDate } from "../../lib/business-date";
@@ -77,6 +78,7 @@ function Ledger({ companyId, accountId, permissions, onClose, onOpenBill, onOpen
       <div className={`panel-title ${styles.heading}`}><div><h2>资金账户流水{data ? ` · ${data.account.name}` : ""}</h2>{data && <small>{data.account.code} · {data.account.currency} · {data.account.accountType === "cash" ? "现金登记账户" : "银行登记账户"}</small>}</div>{!inline && <button type="button" className="icon-only" aria-label="关闭账户流水" disabled={exporting} onClick={requestClose}><X size={18} /></button>}</div>
       <div className={styles.body}>
         <p className={styles.note}>系统登记余额仅由已登记收付事件累计，未包含期初资金，不是实时银行余额。退款单独登记；冲销用原类别负数冲减，不代表发生新的银行收付。退货信用本身不产生现金流。</p>
+        {data && <BusinessValues companyId={companyId} entityType="cash_account" recordId={accountId}/>}
         <form data-workspace-filter className={styles.filters} onSubmit={event => { event.preventDefault(); query(); }}>
           <label>业务日期从<input type="date" value={dates.dateFrom} disabled={exporting} onChange={event => setDates(current => ({ ...current, dateFrom: event.target.value }))} /></label>
           <label>至<input type="date" value={dates.dateTo} disabled={exporting} onChange={event => setDates(current => ({ ...current, dateTo: event.target.value }))} /></label>
@@ -90,12 +92,12 @@ function Ledger({ companyId, accountId, permissions, onClose, onOpenBill, onOpen
           ["期前系统登记余额", data.summary.openingBalance], ["期间登记收入（含冲减）", data.summary.inflow], ["期间登记支出（含冲减）", data.summary.outflow], ["期间登记净变动", data.summary.netMovement], ["期末系统登记余额", data.summary.closingBalance],
         ] as const).map(([label, value]) => <div key={label}><span>{label}</span><strong>{money(value)}</strong><small>{data.account.currency}</small></div>)}</div>
           <p className={styles.note}>已查询：{filters.dateFrom || "最早记录"} 至 {filters.dateTo || "最新记录"}（含首尾日期），按业务日期、流水编号升序。期前余额是范围之前的全部登记净额，不是本页起始余额。单次导出上限20,000条或8MiB，超限请按日期分段。</p></>}
-        <ConfigurableDataTable<AccountLedgerRow> tableId="settlements.account-ledger" tableLabel="账户收付流水" rows={data?.rows ?? []} rowKey="id" loading={loading} empty={loading ? "正在加载资金流水…" : error ? "查询未完成" : "当前日期范围没有登记流水"} columns={[
+        <ConfigurableDataTable<AccountLedgerRow> tableId="settlements.account-ledger" customEntityType="settlement_payment" tableLabel="账户收付流水" rows={data?.rows ?? []} rowKey="id" loading={loading} empty={loading ? "正在加载资金流水…" : error ? "查询未完成" : "当前日期范围没有登记流水"} columns={[
           { key: "id", label: "流水编号", defaultWidth: 100, requiredVisible: true, render: row => `#${row.id}` },
           { key: "businessDate", label: "业务日期", defaultWidth: 120, render: row => row.businessDate },
           { key: "eventType", label: "登记类型", defaultWidth: 230, render: row => accountLedgerEventLabel(row) },
           { key: "billNumber", label: "往来账单", defaultWidth: 220, render: row => <button type="button" className={styles.link} disabled={exporting} onClick={() => { if (!exportRef.current) onOpenBill(row.billId, row.direction); }}>{row.billNumber}</button> },
-          { key: "sourceNumber", label: "来源单据", defaultWidth: 220, render: row => { const target = settlementSourceTarget(row, permissions); return target && onOpenSource ? <button type="button" className={styles.link} disabled={exporting} onClick={() => { if (!exportRef.current) onOpenSource(target); }}>{row.sourceNumber}</button> : row.sourceNumber; } },
+          { key: "sourceNumber", label: "来源单据", defaultWidth: 220, render: row => { if (row.sourceType === "module_record") return "自定义功能 · " + row.sourceNumber; const target = settlementSourceTarget(row, permissions); return target && onOpenSource ? <button type="button" className={styles.link} disabled={exporting} onClick={() => { if (!exportRef.current) onOpenSource(target); }}>{row.sourceNumber}</button> : row.sourceNumber; } },
           { key: "partyName", label: "往来方", defaultWidth: 180, render: row => row.partyName },
           { key: "inflow", label: "登记收入（冲销为负）", defaultWidth: 180, render: row => money(row.inflow) },
           { key: "outflow", label: "登记支出（冲销为负）", defaultWidth: 180, render: row => money(row.outflow) },

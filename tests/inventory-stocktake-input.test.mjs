@@ -3,6 +3,13 @@ import assert from "node:assert/strict";
 import "../scripts/validation-typescript-loader.mjs";
 const { parseStocktake, stocktakeDecimal, stocktakeScaled, stocktakeText } = await import("../lib/inventory-stocktake-input.ts");
 const base = { companyId: 1, requestId: "stocktake-validation-0001", reason: "完整盘点复核说明" };
+test("stocktake create accepts optional custom fields, including false, without allowing draft line injection", () => {
+  const create = { ...base, action: "create", warehouseId: 3 };
+  assert.equal(parseStocktake(create).documentCustomValues, undefined);
+  assert.equal(parseStocktake({ ...create, documentCustomValues: { checked: false } }).documentCustomValues.checked, false);
+  assert.throws(() => parseStocktake({ ...create, documentCustomValues: ["invalid"] }));
+  assert.throws(() => parseStocktake({ ...create, lines: [] }));
+});
 const save = extra => ({ ...base, action: "save", id: 1, revision: 2, lines: [{ id: 3, countedQuantity: null }], ...extra });
 
 test("stocktake decimals support actual balance precision with no float, exponent or truncation", () => {

@@ -1,3 +1,4 @@
+import { protectDefinedCustomValues } from "./enterprise-api-security";
 import { createId } from "../db/runtime";
 import type { PostgresDatabase } from "../db/postgres-compat";
 import { encryptSecret } from "./secrets";
@@ -41,19 +42,21 @@ export async function createCustomerRecord(db: PostgresDatabase, actor: { id: nu
         groupName = String(group.name);
         isPrimary = payload.isPrimary === true || !primary;
       } else {
-        const group = await transaction.prepare(`INSERT INTO customer_groups (company_id,code,name,status)
-          VALUES (?,?,?,'active') RETURNING id,name`).bind(companyId, code, name).first<{ id: number; name: string }>();
+        const groupFields = await protectDefinedCustomValues(transaction, companyId, "customer_group", payload.groupCustomValues);
+        const group = await transaction.prepare(`INSERT INTO customer_groups (company_id,code,name,status,custom_values)
+          VALUES (?,?,?,'active',?::jsonb) RETURNING id,name`).bind(companyId, code, name, groupFields).first<{ id: number; name: string }>();
         if (!group) throw new Error("客户归属公司创建失败");
         groupId = Number(group.id);
         groupName = String(group.name);
         createdGroup = true;
         isPrimary = true;
       }
+      const customFields = await protectDefinedCustomValues(transaction, companyId, "customer", payload.customValues);
       const customerStatus = customerStatusForTaxNumber("active", taxNumber);
       const result = await transaction.prepare(`INSERT INTO customers
-        (company_id,customer_group_id,is_primary,code,name,tax_number,contact_name,contact_phone,status)
-        VALUES (?,?,?,?,?,?,?,?,?) RETURNING id`).bind(
-        companyId, groupId, isPrimary ? 1 : 0, code, name, taxNumber, String(payload.contactName ?? ""), String(payload.contactPhone ?? ""), customerStatus,
+        (company_id,customer_group_id,is_primary,code,name,tax_number,contact_name,contact_phone,status,custom_values)
+        VALUES (?,?,?,?,?,?,?,?,?,?::jsonb) RETURNING id`).bind(
+        companyId, groupId, isPrimary ? 1 : 0, code, name, taxNumber, String(payload.contactName ?? ""), String(payload.contactPhone ?? ""), customerStatus, customFields,
       ).first<{ id: number }>();
       if (!result) throw new Error("客户创建失败");
       const customerId = Number(result.id);

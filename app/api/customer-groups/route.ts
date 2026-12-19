@@ -1,3 +1,4 @@
+import { jsonRecordForResponse } from "../../../lib/enterprise-api-security";
 import { ensureDatabase, jsonError, maskPhone } from "../../../db/runtime";
 import { requireCompanyPermission } from "../../../lib/auth";
 import { buildOrgUnitPaths, positiveInteger } from "../../../lib/customer-organization";
@@ -6,13 +7,14 @@ export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams;
     const companyId = positiveInteger(params.get("companyId"));
+    const includeFields = params.get("includeFields") === "1";
     const includeArchived = params.get("includeArchived") === "1";
     if (!companyId) return Response.json({ error: "请选择有效的公司" }, { status: 400 });
     await requireCompanyPermission(request, companyId, "customers.read");
     const db = await ensureDatabase();
     const archiveFilter = includeArchived ? "" : " AND g.status!='archived'";
     const [groupResult, entityResult, unitResult] = await Promise.all([
-      db.prepare(`SELECT g.id,g.company_id,g.code,g.name,g.status,g.revision,g.created_at,g.updated_at,
+      db.prepare(`SELECT g.id,g.company_id,g.code,g.name,g.status,g.revision,g.created_at,g.updated_at,${includeFields ? "g.custom_values," : ""}
           COUNT(DISTINCT o.id) FILTER (WHERE o.status!='cancelled') AS order_count,
           COALESCE(SUM(o.amount_including_tax) FILTER (WHERE o.status!='cancelled'),0) AS total_amount
         FROM customer_groups g LEFT JOIN orders o ON o.customer_group_id=g.id AND o.company_id=g.company_id
@@ -57,18 +59,19 @@ export async function GET(request: Request) {
       unitsByGroup.set(groupId, units);
     }
 
-    const groups = groupResult.results.map(row => {
+    const groups = await Promise.all(groupResult.results.map(async row => {
       const id = Number(row.id);
       const entities = entitiesByGroup.get(id) ?? [];
       const units = unitsByGroup.get(id) ?? [];
       return {
+        ...(includeFields ? {customValues: await jsonRecordForResponse(row.custom_values)} : {}),
         id, companyId: Number(row.company_id), code: String(row.code), name: String(row.name), status: String(row.status),
         revision: Number(row.revision), primaryCustomerId: Number(entities.find(entity => entity.isPrimary && entity.status !== "archived")?.id ?? 0) || null,
         entityCount: entities.length, unitCount: units.length, orderCount: Number(row.order_count ?? 0),
         totalAmount: Number(row.total_amount ?? 0), entities, units,
         createdAt: String(row.created_at), updatedAt: String(row.updated_at),
       };
-    });
-    return Response.json({ groups });
+    }));
+    return Response.json({ groups }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return jsonError(error); }
 }

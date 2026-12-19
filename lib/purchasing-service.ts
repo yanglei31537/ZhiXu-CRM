@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PostgresDatabase } from "../db/postgres-compat";
 import { AuthError } from "./auth";
+import { mutateSettlements } from "./settlement-service";
 import { businessToday, isStrictCalendarDate } from "./business-date";
 import { assertOnlyKeys, enumValue, optionalText, plainObject, positiveInteger, requiredText, safeAuditJson } from "./enterprise-api-security";
 import { purchaseDecimal, purchaseRequestFingerprint, PURCHASE_STATUSES } from "./purchasing-input";
@@ -116,14 +117,21 @@ function mapAmounts(row: Row) { return { amountExcludingTax: String(row.amount_e
 function mapLine(row: Row) { return { id: Number(row.id), productId: Number(row.product_id), productCode: String(row.product_code), productName: String(row.product_name),
   quantity: String(row.quantity), unitPrice: String(row.unit_price), taxRate: String(row.tax_rate), ...mapAmounts(row) }; }
 
-export async function mutatePurchasing(db: Db, companyId: number, actor: Actor, payload: Row) {
+export async function mutatePurchasing(db: Db, companyId: number, actor: Actor, payload: Row, canConfirmPayable = false) {
   const action = enumValue(payload.action, ACTIONS, "采购操作");
+  // The warehouse endpoint also uses this service. Only the purchasing route may
+  // grant the capability, and it must still be held when a request is replayed.
+  const onCredit = Object.hasOwn(payload, "creditDueDate");
+  if (onCredit && action !== "receive") throw new AuthError("仅收货时可以确认赊购应付", 400, "invalid_credit_action");
+  if (onCredit && !canConfirmPayable) throw new AuthError("确认赊购应付需要收付款登记权限", 403, "permission_denied");
   const requestId = requiredText(payload.requestId, "请求标识", 100);
   if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId)) throw new AuthError("请求标识须为 8-100 位字母、数字、下划线或连字符", 400, "invalid_request_id");
   const fingerprint = purchaseRequestFingerprint(payload);
   return db.transaction(async tx => {
     // One lock namespace for every stock writer, including the existing inventory adjustment API.
     await tx.prepare("SELECT pg_advisory_xact_lock(hashtext('zhixu-inventory-adjust-v1'),?)").bind(companyId).run();
+    // Keep the same inventory -> settlement -> source lock order as returns.
+    if (onCredit) await tx.prepare("SELECT pg_advisory_xact_lock(hashtext('zhixu-settlement-ledger-v1'),?)").bind(companyId).run();
     const previous = await tx.prepare("SELECT request_hash,actor_user_id,response_json FROM purchase_requests WHERE company_id=? AND request_id=?")
       .bind(companyId, requestId).first<Row>();
     if (previous) {
@@ -341,10 +349,12 @@ async function closeRemainingPurchase(tx: Db, companyId: number, actor: Actor, p
 }
 
 async function receivePurchase(tx: Db, companyId: number, actor: Actor, payload: Row, order: Row) {
-  assertOnlyKeys(payload, ["companyId", "action", "requestId", "id", "revision", "businessDate", "notes", "lines"]);
+  assertOnlyKeys(payload, ["companyId", "action", "requestId", "id", "revision", "businessDate", "notes", "lines", "creditDueDate"]);
   if (!["approved", "partial_received"].includes(String(order.status)) || !order.approved_by_user_id || !order.approved_at) throw new AuthError("只有已审核且尚未收齐的采购单可以收货", 409, "purchase_not_receivable");
   const businessDate = calendarDate(payload.businessDate, "收货日期");
   if (businessDate < String(order.order_date)) throw new AuthError("收货日期不能早于采购日期", 400, "receipt_before_order");
+  const creditDueDate = Object.hasOwn(payload, "creditDueDate") ? calendarDate(payload.creditDueDate, "赊购到期日", true) : null;
+  if (creditDueDate && creditDueDate < businessDate) throw new AuthError("赊购到期日不能早于收货日期", 400, "invalid_due_date");
   const notes = optionalText(payload.notes, "收货备注", 2000);
   const warehouseId = Number(order.warehouse_id);
   const warehouse = await activeReference(tx, "warehouses", warehouseId, companyId, "收货仓库");
@@ -414,9 +424,25 @@ async function receivePurchase(tx: Db, companyId: number, actor: Actor, payload:
   await tx.prepare(`UPDATE purchase_orders SET status=CASE WHEN EXISTS (SELECT 1 FROM purchase_order_lines WHERE purchase_order_id=? AND company_id=? AND received_quantity<quantity)
     THEN 'partial_received' ELSE 'received' END,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=?`)
     .bind(Number(order.id), companyId, Number(order.id), companyId).run();
+  const payable = creditDueDate ? await confirmReceiptPayable(tx, companyId, actor, Number(receipt.id), businessDate, creditDueDate) : null;
   await audit(tx, companyId, actor, "receive", Number(order.id), { receiptId: receipt.id, inventoryDocumentId: document.id, documentNumber: number,
+    ...(payable ? { payable } : {}),
     businessDate, warehouseId, approvedByUserId: order.approved_by_user_id, lines: normalized.map(line => ({ purchaseOrderLineId: line.source.id, quantity: line.quantity, batchNumber: line.batchNumber })) });
-  return { id: Number(receipt.id), documentNumber: number, inventoryDocumentId: Number(document.id), businessDate };
+  return { id: Number(receipt.id), documentNumber: number, inventoryDocumentId: Number(document.id), businessDate, ...(payable ? { payable } : {}) };
+}
+
+async function confirmReceiptPayable(tx: Db, companyId: number, actor: Actor, receiptId: number, businessDate: string, dueDate: string) {
+  // The posted batch includes cumulative rounding. Never use the purchase order total or a client amount.
+  const totals = await tx.prepare("SELECT SUM(amount_including_tax)::text AS amount FROM purchase_receipt_lines WHERE receipt_id=? AND company_id=?")
+    .bind(receiptId, companyId).first<{ amount: string | null }>();
+  if (!totals?.amount || /^0(?:\.0+)?$/.test(totals.amount)) throw new AuthError("本次收货含税金额为零，不能挂应付。可取消赊购后单独入库。", 400, "zero_receipt_payable");
+  // The outer purchase request handles retries. Use a private key for the nested ledger write.
+  const result = await mutateSettlements(tx, companyId, actor, { companyId, action: "create_bill", requestId: "purchase_credit_" + randomUUID(),
+    sourceType: "purchase_receipt", sourceId: receiptId, businessDate, dueDate, amount: totals.amount, notes: "赊购 · 收货确认应付" }) as Row;
+  const bill = result.bill as Row | undefined;
+  if (result.replayed !== false || !bill || bill.direction !== "payable" || bill.sourceId !== receiptId || bill.sourceType !== "purchase_receipt"
+    || bill.amount !== totals.amount || bill.dueDate !== dueDate || !bill.id || !bill.billNumber) throw new Error("赊购应付核对失败，已停止入库");
+  return { id: Number(bill.id), billNumber: String(bill.billNumber), amount: totals.amount, dueDate };
 }
 
 async function activeReference(tx: Db, table: "suppliers" | "products" | "warehouses", id: number, companyId: number, label: string) {

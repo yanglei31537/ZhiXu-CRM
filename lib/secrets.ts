@@ -10,6 +10,29 @@ export async function encryptSecret(value: string) {
   return `v1:${toBase64(iv)}:${toBase64(new Uint8Array(ciphertext))}`;
 }
 
+// Bulk reads reuse one non-extractable key handle for a single request.
+// Node's native GCM implementation accepts the same key and WebCrypto wire format.
+export async function batchSecretReader() {
+  const {createDecipheriv, KeyObject} = await import("node:crypto");
+  const key = KeyObject.from(await encryptionKey());
+  return async (value: string) => {
+    const [version, ivEncoded, cipherEncoded, extra] = value.split(":");
+    if (version !== "v1" || !ivEncoded || !cipherEncoded || extra !== undefined) throw new Error("加密数据格式无效");
+    try {
+      const iv = Buffer.from(ivEncoded, "base64");
+      const bytes = Buffer.from(cipherEncoded, "base64");
+      if (iv.length !== 12 || bytes.length < 16) throw new Error("invalid envelope");
+      const cipher = createDecipheriv("aes-256-gcm", key, iv, {authTagLength:16});
+      cipher.setAuthTag(bytes.subarray(-16));
+      const plain = cipher.update(bytes.subarray(0, -16));
+      const tail = cipher.final();
+      return decoder.decode(tail.length ? Buffer.concat([plain,tail]) : plain);
+    } catch {
+      throw new Error("无法读取已加密的自定义字段");
+    }
+  };
+}
+
 export async function decryptSecret(value: string) {
   if (!value) return "";
   const [version, ivEncoded, cipherEncoded] = value.split(":");

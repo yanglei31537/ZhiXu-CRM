@@ -42,6 +42,12 @@ function recorder({ failTask = false, archived = false } = {}) {
       assert.match(sql, /company_id=\$2 AND status!='archived'/);
       return archived ? [] : [{ id: p[0] }];
     }
+    if (sql.includes("FROM custom_field_definitions")) {
+      assert.ok(pending);
+      assert.deepEqual(p, [company,"activity"]);
+      assert.match(sql,/company_id=\$1 AND entity_type=\$2/);
+      return [];
+    }
     if (sql.startsWith("SELECT cm.user_id")) return [{ user_id: p[1] }];
     if (sql.startsWith("SELECT id FROM crm_activities")) {
       assert.match(sql, /company_id=\$1 AND customer_id=\$2 AND owner_user_id=\$3 AND status='active'/);

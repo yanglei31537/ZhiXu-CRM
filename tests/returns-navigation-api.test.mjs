@@ -13,6 +13,13 @@ function route({ permissions = ["inventory.read", "orders.read"], kind = "sales_
   const database = { prepare(sql) { events.push(["sql", sql]); return { bind(...values) { events.push(["bind", ...values]); return { first: async () => missing ? null : { kind } }; } }; } };
   const response = () => ({ returnDocument: structuredClone(doc) });
   const dependencies = {
+    "../../../lib/business-fields": {
+      async mutateWithFields(db, companyId, entity, payload, resultKey, mutate) {
+        const { businessFields, ...base } = payload;
+        events.push(["fields", companyId, entity, resultKey, businessFields]);
+        return mutate(db, entity ? base : payload);
+      },
+    },
     "../../../db/runtime": { ensureDatabase: async () => { events.push("database"); return database; }, jsonError: error => Response.json({ error: error.message, code: error.code }, { status: error.status || 400 }) },
     "../../../lib/auth": { AuthError, requireMutationOrigin() {}, requireCompanyPermission: async (_request, requestedCompany, permission) => { events.push(["auth", requestedCompany, permission]); if (companyId !== requestedCompany || !permissions.includes(permission)) throw new AuthError("无权限", 403, "permission_denied"); return { permissions, user: { id: 1 } }; } },
     "../../../lib/enterprise-api-security": { positiveInteger(value) { const id = Number(value); if (!Number.isSafeInteger(id) || id < 1) throw new AuthError("invalid", 400, "invalid_id"); return id; }, enumValue(value, choices) { if (!choices.includes(value)) throw new AuthError("invalid", 400, "invalid_enum"); return value; }, plainObject: value => value, noStore: value => { value.headers.set("Cache-Control", "no-store"); return value; } },
@@ -42,6 +49,16 @@ test("company and source-domain permission checks happen before revealing return
     assert.equal(result.status, 403); assert.ok(!h.events.some(event => Array.isArray(event) && event[0] === "read")); assert.doesNotMatch(JSON.stringify(await result.json()), /711|712|AR-92/);
   }
   const missing = route({ missing: true }), response = await missing.GET(new Request("http://localhost/api/returns?companyId=5&id=8")); assert.equal(response.status, 404);
+});
+
+test("return fields are routed by the authorized sales or purchase source", async () => {
+  const businessFields = { inspection_note: "验收", damage_count: 0 };
+  for (const [sourceType, entity, permission] of [["sales_shipment", "sales_return", "orders.read"], ["purchase_receipt", "purchase_return", "suppliers.read"]]) {
+    const h = route({ permissions: ["inventory.write", "inventory.approve", "records.correct", permission] });
+    const result = await h.POST(new Request("http://localhost/api/returns", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId: 5, sourceType, businessFields }) }));
+    assert.equal(result.status, 200);
+    assert.deepEqual(h.events.slice(-4), [["auth", 5, permission], "database", ["fields", 5, entity, "returnDocument", businessFields], "post"]);
+  }
 });
 
 test("replayed returns POST also strips nested and top-level bill allocations without finance permission", async () => {

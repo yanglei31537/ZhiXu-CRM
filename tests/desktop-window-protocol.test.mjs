@@ -7,6 +7,16 @@ test('desktop targets allow module navigation and typed identifiers only', () =>
   for (const moduleId of DESKTOP_MODULES) assert.deepEqual(validateDesktopWindowTarget({ module: moduleId }), { module: moduleId });
   for (const input of [null, [], { module:'__proto__' }, { module:'orders', command:'rm' }, { module:'orders', id:'1' }, { module:'orders', id:-1 }, { module:'orders', id:Infinity }, { module:'orders', id:0 }, { module:'orders', url:'file:///secret' }]) assert.equal(validateDesktopWindowTarget(input), null);
 });
+test('assistant deep links carry scoped module and reply identifiers, never prompts or files', () => {
+  const target = { module: 'assistant', sourceModule: 'crm', conversationId: 'a207f741-b18b-44c4-908d-96fbef8c428a' };
+  const url = new URL(buildDesktopWindowUrl('http://localhost:3001/', { companyId: 5, userId: 3, target }));
+  assert.deepEqual(readDesktopWindowTarget(url.search, url.hash), target);
+  assert.equal(readDesktopWindowTarget(url.search, '#/crm'), null);
+  for (const change of [{ module: 'customers' }, { sourceModule: 'assistant' }, { sourceModule: 'fake' },
+    { conversationId: 'sensitive message' }, { conversationId: 9 }, { text: 'x' }, { attachment: 'x' }, { id: 2 }]) {
+    assert.equal(validateDesktopWindowTarget({ ...target, ...change }), null);
+  }
+});
 test('source pair and entity are validated without interpreting IDs as permissions', () => {
   const target = { module:'settlement-receivables', sourceType:'sales_order', sourceId:42 };
   assert.deepEqual(validateDesktopWindowTarget(target), target);

@@ -3,7 +3,7 @@ export type InventoryLedgerRow = {
   id: number; warehouseId: number; warehouseCode: string; warehouseName: string;
   productId: number; productCode: string; productName: string; unit: string; batchNumber: string;
   quantity?: string; quantityOnHand?: string; quantityReserved?: string; availableQuantity?: string; averageCost?: string; stockCost?: string; revision?: number; updatedAt?: string;
-  documentId?: number; documentNumber?: string; movementType?: string; businessDate?: string;
+  customValues?: Record<string, unknown>; documentId?: number; documentNumber?: string; movementType?: string; businessDate?: string;
   quantityDelta?: string; unitCost?: string; costDelta?: string; actor?: string; createdAt?: string;
 };
 export type InventoryLedgerListing = {

@@ -18,7 +18,7 @@ export async function startCompanyDesktop({ mode, projectRoot, configureLan }) {
   const label = mode === 'server' ? '智序服务器端' : '智序员工端';
   app.setName(label); app.enableSandbox();
   if (process.platform === 'win32') app.setAppUserModelId(`cn.zhixu.${mode}`);
-  // Keep development output in the project directory; packaged employee profiles belong to each OS user.
+  // Keep development output in the project. Packaged profiles belong to each OS user.
   const profile = app.isPackaged ? path.join(app.getPath('appData'), `ZhiXu-${mode}`)
     : path.join(projectRoot, 'work', `desktop-${mode}-profile`);
   // These paths must be configured synchronously before Electron emits ready.
@@ -80,8 +80,8 @@ export async function startCompanyDesktop({ mode, projectRoot, configureLan }) {
   async function showPanel() {
     if (panel && !panel.isDestroyed()) { if (panel.isMinimized()) panel.restore(); panel.show(); panel.focus(); return; }
     panel = new BrowserWindow({ width: 920, height: 740, minWidth: 640, minHeight: 520, show: false,
-      title: label, autoHideMenuBar: true, backgroundColor: '#f3f6fb', icon: path.join(directory, 'assets', 'zhixu.png'),
-      titleBarStyle: 'hidden', titleBarOverlay: { color: '#12243d', symbolColor: '#f4f8ff', height: 44 },
+      title: label, autoHideMenuBar: true, backgroundColor: '#f7f7f5', icon: path.join(directory, 'assets', 'zhixu.png'),
+      titleBarStyle: 'hidden', titleBarOverlay: { color: '#ffffff', symbolColor: '#424440', height: 44 },
       webPreferences: { preload: path.join(directory, 'connection-preload.cjs'), sandbox: true, contextIsolation: true,
         nodeIntegration: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false } });
     panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

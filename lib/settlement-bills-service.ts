@@ -14,7 +14,7 @@ function readScope(input: SettlementBillsQuery, today: string) {
   if (input.id) where("b.id=?", input.id);
   if (f.direction) where("b.direction=?", f.direction);
   if (f.sourceType) where("b.source_type=?", f.sourceType);
-  if (f.sourceId) where("COALESCE(b.order_id,b.purchase_receipt_id)=?", f.sourceId);
+  if (f.sourceId) where("COALESCE(b.order_id,b.purchase_receipt_id,b.module_record_id)=?", f.sourceId);
   if (f.customerId) where("EXISTS(SELECT 1 FROM orders o WHERE o.id=b.order_id AND o.company_id=b.company_id AND o.customer_id=?)", f.customerId);
   if (f.supplierId) where("EXISTS(SELECT 1 FROM purchase_receipts r JOIN purchase_orders po ON po.id=r.purchase_order_id AND po.company_id=r.company_id WHERE r.id=b.purchase_receipt_id AND r.company_id=b.company_id AND po.supplier_id=?)", f.supplierId);
   if (f.dateFrom) where("b.business_date>=?::date", f.dateFrom);
@@ -45,7 +45,7 @@ function readScope(input: SettlementBillsQuery, today: string) {
   sql += `${after.length ? ` WHERE ${after.join(" AND ")}` : ""})`;
   return { sql, values };
 }
-const HEADER = `SELECT s.id,s.bill_number,s.direction,s.source_type,s.order_id,s.purchase_receipt_id,s.source_number,s.party_name,
+const HEADER = `SELECT s.id,s.bill_number,s.direction,s.source_type,s.order_id,s.purchase_receipt_id,s.module_record_id,s.source_number,s.party_name,
   s.business_date::text,s.due_date::text,s.status,s.display_status,s.revision,s.notes,s.cancel_reason,s.created_at::text,u.display_name AS created_by,
   s.amount::numeric(38,2)::text AS amount,s.credit_amount::numeric(38,2)::text AS credit_amount,s.net_amount::numeric(38,2)::text AS net_amount,
   s.paid_amount::numeric(38,2)::text AS paid_amount,s.remaining_amount::numeric(38,2)::text AS remaining_amount,s.refund_due_amount::numeric(38,2)::text AS refund_due_amount,
@@ -59,7 +59,7 @@ const HEADER = `SELECT s.id,s.bill_number,s.direction,s.source_type,s.order_id,s
   ORDER BY s.business_date DESC,s.id DESC`;
 function mapHeader(row: Row): SettlementBillHeader {
   return { id: Number(row.id), billNumber: String(row.bill_number), direction: row.direction as SettlementBillHeader["direction"], currency: "CNY",
-    sourceType: row.source_type as SettlementBillHeader["sourceType"], sourceId: Number(row.order_id ?? row.purchase_receipt_id), sourceNumber: String(row.source_number),
+    sourceType: row.source_type as SettlementBillHeader["sourceType"], sourceId: Number(row.order_id ?? row.purchase_receipt_id ?? row.module_record_id), sourceNumber: String(row.source_number),
     sourceInventoryDocumentId: row.source_inventory_document_id == null ? null : Number(row.source_inventory_document_id), partyName: String(row.party_name),
     businessDate: String(row.business_date), dueDate: row.due_date == null ? null : String(row.due_date), latestLedgerDate: String(row.latest_ledger_date),
     amount: String(row.amount), creditAmount: String(row.credit_amount), netAmount: String(row.net_amount), paidAmount: String(row.paid_amount),
@@ -68,6 +68,11 @@ function mapHeader(row: Row): SettlementBillHeader {
     paymentCount: Number(row.payment_count), creditCount: Number(row.credit_count), agingBucket: row.aging_bucket == null ? null : row.aging_bucket as SettlementBillHeader["agingBucket"], overdueDays: row.overdue_days == null ? null : Number(row.overdue_days) };
 }
 async function checkFilterScope(tx: PostgresDatabase, input: SettlementBillsQuery) {
+  if (input.filters.sourceId && input.filters.sourceType === "module_record") {
+    if (!await tx.prepare("SELECT id FROM settlement_bills WHERE company_id=? AND module_record_id=?").bind(input.companyId, input.filters.sourceId).first())
+      throw new AuthError("来源单据不存在或不属于当前公司", 404, "settlement_bills_scope_not_found");
+    return;
+  }
   for (const [id, table, label] of [[input.filters.customerId, "customers", "客户"], [input.filters.supplierId, "suppliers", "供应商"],
     [input.filters.sourceId, input.filters.sourceType === "sales_order" ? "orders" : "purchase_receipts", "来源单据"]] as const) {
     if (id && !await tx.prepare(`SELECT id FROM ${table} WHERE id=? AND company_id=?`).bind(id, input.companyId).first()) throw new AuthError(`${label}不存在或不属于当前公司`, 404, "settlement_bills_scope_not_found");

@@ -2,6 +2,7 @@ import { ensureDatabase, jsonError } from "../../../../db/runtime";
 import { requireCompanyPermission, requireMutationOrigin } from "../../../../lib/auth";
 import { enumValue, noStore, plainObject, positiveInteger } from "../../../../lib/enterprise-api-security";
 import { InventoryOpeningError, OPENING_ACTIONS } from "../../../../lib/inventory-opening-input";
+import { mutateWithFields } from "../../../../lib/business-fields";
 import { getInventoryOpenings, mutateInventoryOpening } from "../../../../lib/inventory-opening-service";
 
 export async function GET(request: Request) {
@@ -27,7 +28,9 @@ export async function POST(request: Request) {
       const source = await db.prepare("SELECT source_project_id FROM inventory_openings WHERE company_id=? AND id=?").bind(companyId, positiveInteger(payload.id, "期初单")).first<{ source_project_id: string | null }>();
       if (source?.source_project_id) await requireCompanyPermission(request, companyId, "migrations.commit");
     }
-    return noStore(Response.json(await mutateInventoryOpening(await ensureDatabase(), companyId, auth.user, payload)));
+    return noStore(Response.json(await mutateWithFields(await ensureDatabase(), companyId,
+      action === "create" || action === "create_from_migration" ? "opening" : null, payload, "opening",
+      (tx, base) => mutateInventoryOpening(tx, companyId, auth.user, base))));
   } catch (error) { return failure(error); }
 }
 function failure(error: unknown) {

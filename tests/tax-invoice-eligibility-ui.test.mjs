@@ -115,3 +115,31 @@ test("invoice candidate selection survives page changes but is not duplicated wh
   assert.deepEqual(Array.from(rows, row => row.id), [11, 51]);
   assert.match(getFunction("openRequest"), /setRetainedCandidate\(null\)/);
 });
+
+test("internal invoice fields accompany the CRM request only and never the provider dispatch", async () => {
+  const calls = [], form = {};
+  const context = {
+    requestBusy: { current: false }, selectedOrder: { id: 2 }, companyId: 1, canRequest: true, eligibilityLoading: false,
+    invoiceEligibility: balance(2), invoiceGrossCents: 9040n, invoiceNetMismatch: false, invoiceTaxEstimate: 10.4,
+    FormData: class { get(key) { return key === "invoiceType" ? "vat_special" : ""; } },
+    invoiceItems: [{ name:"示例", quantity:"1", unitPriceIncludingTax:"90.40", amountIncludingTax:"90.40", taxRatePercent:"13" }],
+    businessFieldPayload: target => { assert.equal(target,form); return { businessFields: { label: "模拟内部标记" } }; },
+    sendAfterSave: true, setInvoiceError: message => assert.equal(message,""), setSaving() {}, setShowRequest() {},
+    setInvoiceMessage() {}, loadInvoices() {}, loadReconciliations() {}, refresh() {},
+    apiFetch: async (url, options) => {
+      calls.push([url,JSON.parse(options.body)]);
+      return {ok:true, json:async () => ({ invoice:{id:23, requestNumber:"SIM-1"} })};
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(ts.transpileModule(getFunction("submitInvoice"), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, context);
+  await context.submitInvoice({ preventDefault() {}, currentTarget:form });
+  assert.equal(calls.length,2);
+  assert.equal(calls[0][0],"/api/invoices");
+  assert.deepEqual(calls[0][1].businessFields,{label:"模拟内部标记"});
+  assert.doesNotMatch(JSON.stringify(calls[0][1].invoiceItems), /模拟内部标记/);
+  assert.deepEqual(calls[1],["/api/invoices/23/dispatch",{ action:"submit" }]);
+  assert.match(code, /<BusinessValues companyId=\{companyId\} entityType="invoice_request" recordId=\{invoiceDetail.id\}/);
+  assert.match(code, /<BusinessFields companyId=\{companyId\} entityType="invoice_request"/);
+  assert.match(code, /<FieldSetupButton companyId=\{companyId\} entityType="invoice_request"/);
+});

@@ -106,6 +106,10 @@ test("all four CRM layouts and quotation columns render in the real shared table
   const layout = {}, table = {};
   vm.runInNewContext(compile(await readFile(new URL("../lib/table-column-layout.ts", import.meta.url), "utf8")), { exports: layout });
   const dependencies = { react: React, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/table-column-layout": layout,
+    "./CustomFieldValuesEditor": {useCustomFieldDefinitions:()=>({fields:[],ready:true})},
+    "./InlineFieldSettings": {FieldSetupButton:()=>null},
+    "./BusinessFields": {useBusinessValues:()=>({values:{},loading:false,error:""})},
+    "../../lib/business-field-types": {isExtended:()=>false},
     "./ModalLayer": { default: ({ children }) => React.createElement("div", null, children) },
     "./ConfigurableDataTable.module.css": { default: new Proxy({}, { get: (_, key) => String(key) }) } };
   vm.runInNewContext(compile(await readFile(new URL("../app/components/ConfigurableDataTable.tsx", import.meta.url), "utf8")), { exports: table, require: name => { assert.ok(name in dependencies, name); return dependencies[name]; } });

@@ -100,7 +100,12 @@ export async function protectDefinedCustomValues(
   const result = await db.prepare(`SELECT field_key,label,data_type,required,options_json,validation_json
     FROM custom_field_definitions WHERE company_id=? AND entity_type=? AND status='active'
     ORDER BY sort_order,id FOR SHARE`).bind(companyId, entityType).all<Record<string, unknown>>();
-  const definitions = new Map(result.results.map(row => [String(row.field_key), row]));
+  return protectLoadedCustomValues(submittedRecord, record, result.results);
+}
+
+// Bulk forms lock the catalogue once, then validate each line against the same version.
+export async function protectLoadedCustomValues(submittedRecord: Record<string,unknown>, record: Record<string,unknown>, rows: Record<string, unknown>[]) {
+  const definitions = new Map(rows.map(row => [String(row.field_key), row]));
   // Existing values whose definitions were archived remain encrypted in the row so
   // that an archived column can be restored without losing its historical data.
   // Only newly submitted keys must still resolve to an active definition.
@@ -108,7 +113,7 @@ export async function protectDefinedCustomValues(
   if (unknownKeys.length) {
     throw new AuthError(`\u81ea\u5b9a\u4e49\u5b57\u6bb5\u672a\u5b9a\u4e49\u6216\u5df2\u5f52\u6863\uff1a${unknownKeys.slice(0, 5).join("\u3001")}`, 400, "unknown_custom_fields");
   }
-  for (const row of result.results) {
+  for (const row of rows) {
     const key = String(row.field_key);
     const customValue = record[key];
     const present = Object.hasOwn(record, key) && customValue !== null && customValue !== ""
@@ -124,6 +129,10 @@ export async function protectDefinedCustomValues(
 }
 
 export async function jsonRecordForResponse(value: unknown): Promise<Record<string, unknown>> {
+  return readJsonRecord(value, decryptSecret);
+}
+
+export async function readJsonRecord(value: unknown, decrypt: typeof decryptSecret): Promise<Record<string, unknown>> {
   const parsed = parseStoredJson(value);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
   const record = parsed as Record<string, unknown>;
@@ -131,8 +140,13 @@ export async function jsonRecordForResponse(value: unknown): Promise<Record<stri
   if (typeof protectedValue !== "string" || Object.keys(record).length !== 1) {
     return redactSensitiveJson(record) as Record<string, unknown>;
   }
-  const decrypted = JSON.parse(await decryptSecret(protectedValue)) as unknown;
+  const decrypted = JSON.parse(await decrypt(protectedValue)) as unknown;
   return jsonRecord(decrypted, "\u5df2\u5b58\u50a8\u7684\u81ea\u5b9a\u4e49\u5b57\u6bb5");
+}
+
+export function assertReportableField(fieldKey:string, label:string) {
+  if (SENSITIVE_KEY.test(fieldKey) || SENSITIVE_KEY.test(label))
+    throw new AuthError("受保护的敏感字段不能用作销售统计或挂账条件，请选择仅记录。",400,"protected_field_rule");
 }
 
 export function safeAuditJson(value: unknown) {

@@ -157,12 +157,18 @@ test("customer and tax dialogs bind guarded close, mark row edits, and persisten
       if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
         const tag = node.tagName.getText(ast), attrs = node.attributes.properties, attr = key => attrs.find(value => value.name?.getText(ast) === key);
         assert.notEqual(tag, "ModalLayer", `${name} must not retain unguarded legacy dialogs`);
-        if (tag === "GuardedModalLayer") { dialogs++; assert.ok(attr("busy")); assert.ok(attr("onClose")); }
+        if (tag === "GuardedModalLayer") {
+          dialogs++;
+          assert.ok(attr("onClose"));
+          if (name === "TaxPage" && attr("aria-label")?.initializer?.text === "开票申请详情") {
+            assert.doesNotMatch(node.parent.getText(ast), /<(?:input|form|select|textarea)\b|onSubmit=/, "invoice details may omit busy only while read-only");
+          } else assert.ok(attr("busy"));
+        }
         if (tag === "button" && /setShowForm\(false\)|setGroupDetail\(null\)|setCustomerDetail\(null\)|closeImportModal|closeRequest|setEmailInvoice\(null\)|setShowProvider\(false\)/.test(attr("onClick")?.getText(ast) ?? "")) { dismissals++; assert.ok(attr("data-dialog-dismiss")); }
       }
       ts.forEachChild(node, visit);
     }
-    visit(fn); assert.equal(dialogs, name === "CustomersPage" ? 4 : 3); assert.ok(dismissals >= 8);
+    visit(fn); assert.equal(dialogs, 4); assert.ok(dismissals >= 8);
     if (name === "CustomersPage") for (const update of ["updateGroup", "updateProcurementEntity", "updateOrgUnit", "createProcurementEntity", "createOrgUnit"]) {
       const handler = fn.body.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === update); const text = handler.getText(ast);
       assert.match(text, /const submittedForm = event.currentTarget/);

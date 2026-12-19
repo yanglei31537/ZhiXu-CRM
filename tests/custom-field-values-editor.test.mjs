@@ -54,6 +54,8 @@ test("business and HR forms share controls; all requested entity forms submit sc
   assert.match(page, /lines: \[\{ productId: body.productId[\s\S]*customValues: customValuesFromForm\(formData, lineFields.fields/);
   assert.match(page, /useDialogDismissGuard\(\{ busy, onClose \}\)/);
   assert.match(page, /data-dialog-dismiss/);
-  assert.match(page, /fieldKey.*可留空自动生成|可留空自动生成.*fieldKey/);
-  assert.match(page, /修改标题\/排序/); assert.match(page, /editing.action === "archive" \? "DELETE" : "PATCH"/);
+  const inline = await readFile(new URL("../app/components/InlineFieldSettings.tsx",import.meta.url),"utf8");
+  assert.match(inline,/name="fieldKey".*留空自动生成/);
+  assert.match(inline,/name="sortOrder"/);
+  assert.match(inline,/!lifecycle \? "PUT" : change\?\.action==="restore" \? "PATCH":"DELETE"/);
 });

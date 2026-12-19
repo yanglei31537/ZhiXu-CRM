@@ -50,7 +50,7 @@ function assertBusinessTargetIdentity(page) {
 test("shell exposes permission-filtered domain and module navigation", async () => {
   const [page, css] = await Promise.all([source("app/page.tsx"), source("app/globals.css")]);
 
-  for (const section of ["products", "organization", "inventory", "migrations", "custom-fields"]) {
+  for (const section of ["products", "organization", "inventory", "migrations", "custom-modules"]) {
     assert.match(page, new RegExp(`type Section = [^;]+\\"${section}\\"`), `${section} must be a registered section`);
     assert.match(page, new RegExp(`section === \\"${section}\\"`), `${section} must have a render branch`);
   }
@@ -92,8 +92,9 @@ test("shell exposes permission-filtered domain and module navigation", async () 
   assert.match(css, /@media \(max-width:1366px\)/);
   assert.match(css, /@media \(max-width:900px\)[\s\S]+\.enterprise-shell \.nav-overlay\{position:fixed;inset:0;border:0;background:[^;]+;z-index:25\}/);
   assert.match(css, /\.navigation-shell,\.enterprise-shell\.is-module-collapsed \.navigation-shell\{[^}]*visibility:hidden;[^}]*transform:translateX\(-102%\)/);
+  assert.match(css, /@media \(max-width:900px\)[\s\S]+\.navigation-shell,\.enterprise-shell\.is-module-collapsed \.navigation-shell\{[^}]*visibility:hidden/);
   assert.match(css, /\.navigation-shell\.mobile-open\{visibility:visible;transform:translateX\(0\)/);
-  assert.match(css, /@media \(max-width:900px\)[\s\S]+\.enterprise-shell\.is-module-collapsed \.module-sidebar\{[^}]*visibility:visible;[^}]*pointer-events:auto\}/);
+  assert.match(css, /@media \(max-width:900px\)[\s\S]+\.enterprise-shell\.is-module-collapsed \.module-sidebar\{[^}]*visibility:inherit;[^}]*pointer-events:auto\}/);
 });
 
 test("module navigation supports safe hash history without bypassing permissions", async () => {
@@ -156,7 +157,8 @@ test("enterprise modules receive company scope and capability flags", async () =
   });
   assert.match(page, /section === "inventory" && can\("inventory\.read"\) && <InventoryPage/);
   assert.match(page, /section === "migrations" && can\("migrations\.read"\) && <MigrationWorkspace companyId=\{company\.id\} permissions=\{company\.permissions\} onOpenInventoryOpening=/);
-  assert.match(page, /<CustomFieldsPage companyId=\{company\.id\} canManage=\{can\("custom_fields\.manage"\)\}/);
+  assert.doesNotMatch(page,/id: "custom-fields"|<CustomFieldsPage/);
+  assert.match(page,/<FieldScope companyId=\{company\.id\} canManage=\{can\("custom_fields\.manage"\)\}/);
 });
 
 test("inventory opening has an independent warehouse window and bidirectional source navigation", async () => {
@@ -232,7 +234,7 @@ test("warehouse navigation and actual render branches agree for every combinatio
     const can = key => permissions.includes(key), canAny = (...keys) => keys.some(can);
     const exports = {};
     vm.runInNewContext(program, {
-      exports, can, canAny, user: { id: 4 }, company: { id: 7, permissions }, businessTargets: {}, financeWorkspaceView: () => undefined,
+      exports, can, canAny, FieldScope:"FieldScope", user: { id: 4 }, company: { id: 7, permissions }, businessTargets: {}, financeWorkspaceView: () => undefined,
       ...Object.fromEntries(components.map(component => [component, component])),
       require(name) { assert.equal(name, "react/jsx-runtime"); return { jsx, jsxs: jsx }; },
     });
@@ -246,7 +248,10 @@ test("warehouse navigation and actual render branches agree for every combinatio
       const allowed = full || can("warehouse.read");
       const context = section + " with " + permissions.join(",");
       assert.equal(exports.isSectionAllowed(section, can, canAny), allowed, context);
-      const visible = exports.renderBusinessPage(section).props.children.filter(Boolean);
+      const scope = exports.renderBusinessPage(section).props.children;
+      assert.equal(scope.type,"FieldScope");
+      assert.equal(scope.props.companyId,7);
+      const visible = scope.props.children.filter(Boolean);
       assert.equal(visible.length, Number(allowed), context);
       if (!allowed) continue;
       const [{ type, props }] = visible;

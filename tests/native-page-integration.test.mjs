@@ -4,15 +4,16 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as protocol from '../lib/desktop-window-protocol.mjs';
+import { consumeDesktopHomeCompany, openWorkspaceHome } from '../lib/desktop-window.ts';
 import * as finance from '../lib/finance-workspace-navigation.ts';
 
 const source = await readFile(new URL('../app/page.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const functionNames = ['SecureApplication', 'Home', 'normalizeSession', 'desktopSessionProblem', 'notifyDesktopSessionChanged', 'isSectionAllowed', 'firstAllowedSection', 'navigationDomainForSection'];
+const functionNames = ['SecureApplication', 'AssistantDocument', 'Home', 'normalizeSession', 'desktopSessionProblem', 'notifyDesktopSessionChanged', 'isSectionAllowed', 'firstAllowedSection', 'navigationDomainForSection'];
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node) && functionNames.includes(node.name?.text));
 assert.equal(functions.length, functionNames.length);
-const constants = ast.statements.filter(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(item => ['navGroups', 'DESKTOP_SESSION_CHANNEL', 'DESKTOP_SESSION_SIGNAL'].includes(item.name.getText(ast))));
-assert.equal(constants.length, 3);
+const constants = ast.statements.filter(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(item => ['navGroups', 'navItems', 'DESKTOP_SESSION_CHANNEL', 'DESKTOP_SESSION_SIGNAL'].includes(item.name.getText(ast))));
+assert.equal(constants.length, 4);
 const compiled = ts.transpileModule([...constants, ...functions].map(node => node.getText(ast)).join('\n') + `\nexport { ${functionNames.join(', ')} };`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => { let resolve, reject; const promise = new Promise((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
@@ -29,6 +30,7 @@ function harness({ component = 'SecureApplication', standalone = false, native =
   const slots = [], effects = [], timers = new Map(), calls = [], windows = [], broadcasts = [], guardCalls = [];
   let cursor = 0, timerId = 0, unmounted = false, lateSets = 0, guardAllowed = true;
   const window = new EventTarget(), document = new EventTarget(), sessionStorage = storage(), localStorage = storage();
+  window.sessionStorage = sessionStorage;
   let location = new URL(url || (standalone ? protocol.buildDesktopWindowUrl('http://localhost:3001/', { ...scope, target: { module: 'purchasing' } }) : 'http://localhost:3001/#/dashboard'));
   Object.defineProperty(window, 'location', { get: () => location });
   window.history = { pushState(_s, _t, next) { location = new URL(next, location); }, replaceState(_s, _t, next) { location = new URL(next, location); } };
@@ -56,6 +58,7 @@ function harness({ component = 'SecureApplication', standalone = false, native =
     window, document, sessionStorage, localStorage, AccessContext: { Provider: 'AccessProvider' }, AUTH_EXPIRED_EVENT: 'zhixu:auth-expired', roleLabel: () => '管理员',
     useAccess: () => currentAccess, useBackend: () => ({ overview: { pendingReviewCount: 0 }, loading: false, error: '', refresh() {}, refreshRequired: async () => {} }),
     confirmWorkspaceNavigation(module) { guardCalls.push(module); return guardAllowed; },
+    consumeDesktopHomeCompany: session => consumeDesktopHomeCompany(session, window),
     openDesktopBusinessWindow(request) { windows.push(request); return opener ? opener(request) : Promise.resolve({ opened: true }); },
     apiFetch(url, init) { calls.push({ url, init }); return fetcher ? fetcher(url, init, calls) : Promise.resolve(ok(sessionFixture())); },
     BroadcastChannel: class { constructor(name) { this.name = name; } postMessage(value) { broadcasts.push(value); } close() {} },
@@ -81,6 +84,65 @@ test('native main opens a real window from the actual menu without replacing its
   assert.equal(h.windows[0].companyId, 5); assert.equal(h.windows[0].userId, 9);
   assert.equal(find(tree, 'NativeBusinessWorkspace').props.moduleId, 'dashboard');
   assert.ok(!nodes(tree).some(node => node.type === 'DesktopWorkspace'));
+  h.unmount();
+});
+
+const moduleMenu = [
+  { id: 41, name: '样品借出', group: 'sales' },
+  { id: 42, name: '包装退回', group: 'purchase' },
+];
+const moduleMenuResponse = modules => url => {
+  assert.equal(url, '/api/custom-modules?menu=1&companyId=5');
+  return Promise.resolve(ok({ modules }));
+};
+const customRequest = id => ({ userId: 9, companyId: 5, target: { module: 'custom-modules', id } });
+
+test('custom buttons follow the company menu, open exact native targets and refresh without touching the dashboard', async () => {
+  const modules = [...moduleMenu];
+  const h = harness({ fetcher: moduleMenuResponse(modules) });
+  let tree = await mount(h);
+  assert.deepEqual(find(tree, 'Dashboard').props.modules, moduleMenu);
+  for (const item of moduleMenu) {
+    find(tree, 'button', p => p['data-testid'] === 'domain-' + item.group).props.onClick();
+    tree = h.draw();
+    const buttons = nodes(tree).filter(node => node.props?.['data-testid']?.startsWith('nav-custom-modules-'));
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].props.title, item.name);
+    assert.equal(buttons[0].props['data-testid'], 'nav-custom-modules-' + item.id);
+    buttons[0].props.onClick(); tree = h.draw();
+    assert.deepEqual(JSON.parse(JSON.stringify(h.windows.at(-1))), customRequest(item.id));
+    assert.equal(find(tree, 'NativeBusinessWorkspace').props.moduleId, 'dashboard');
+  }
+  assert.equal(h.windows.length, 2);
+  modules.pop();
+  h.window.dispatchEvent(new Event('zhixu:modules-changed')); await tick();
+  tree = h.draw();
+  assert.equal(nodes(tree).some(node => node.props?.['data-testid'] === 'nav-custom-modules-42'), false);
+  assert.equal(h.calls.length, 2);
+  h.unmount();
+});
+
+test('a custom page keeps its ID when opened from the browser, loaded as a standalone window or sent another target', async () => {
+  const browser = harness({ native: false, fetcher: moduleMenuResponse(moduleMenu) });
+  let tree = await mount(browser);
+  find(tree, 'button', p => p['data-testid'] === 'domain-sales').props.onClick();
+  find(browser.draw(), 'button', p => p['data-testid'] === 'nav-custom-modules-41').props.onClick();
+  tree = browser.draw();
+  assert.equal(find(tree, 'CustomModulesPage').props.moduleId, 41);
+  find(tree, 'NativeBusinessWorkspace').props.onOpenWindow();
+  assert.deepEqual(JSON.parse(JSON.stringify(browser.windows[0])), customRequest(41));
+  browser.unmount();
+  const url = protocol.buildDesktopWindowUrl('http://localhost:3001/', customRequest(41));
+  const h = harness({ standalone: true, url, fetcher: moduleMenuResponse(moduleMenu) });
+  tree = await mount(h);
+  assert.equal(tree.props.label, moduleMenu[0].name);
+  assert.equal(find(tree, 'CustomModulesPage').props.moduleId, 41);
+  assert.equal(find(tree, 'CustomModulesPage').props.companyId, 5);
+  h.window.dispatchEvent(new CustomEvent('zhixu:desktop-target', { detail: customRequest(42) }));
+  assert.equal(find(h.draw(), 'CustomModulesPage').props.moduleId, 41);
+  find(tree, 'CustomModulesPage').props.onOpen(42);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.windows[0])), customRequest(42));
+  assert.equal(find(h.draw(), 'CustomModulesPage').props.moduleId, 41);
   h.unmount();
 });
 
@@ -111,6 +173,29 @@ test('main explicit inline fallback keeps company scope and the requested record
   find(tree, 'NativeBusinessWorkspace').props.onOpenInline(); tree = h.draw();
   assert.equal(find(tree, 'OrdersPage').props.detailTarget.id, 17);
   assert.equal(h.windows.length, 1); h.unmount();
+});
+
+test('root title and sidebar logo honor the draft guard and ignore other users or companies', async () => {
+  const h = harness({ opener: async () => ({ opened: false, reason: 'blocked' }) });
+  let tree = await mount(h);
+  find(tree, 'GlobalSearch').props.onSelect({ type: 'order', id: 17 }); await tick(); tree = h.draw();
+  find(tree, 'NativeBusinessWorkspace').props.onOpenInline(); tree = h.draw();
+  const home = scope => h.window.dispatchEvent(new CustomEvent('zhixu:desktop-target', {
+    detail: { companyId: 5, userId: 9, target: { module: 'dashboard' }, ...scope },
+  }));
+  const guards = h.guardCalls.length;
+  home({ companyId: 6 }); home({ userId: 10 });
+  assert.equal(h.guardCalls.length, guards); assert.equal(find(h.draw(), 'OrdersPage').props.detailTarget.id, 17);
+  h.setGuard(false);
+  await openWorkspaceHome(h.window);
+  assert.equal(h.guardCalls.at(-1), 'orders');
+  assert.equal(find(h.draw(), 'OrdersPage').props.detailTarget.id, 17);
+  find(tree, 'button', p => p.className === 'domain-brand').props.onClick();
+  assert.equal(find(h.draw(), 'OrdersPage').props.detailTarget.id, 17);
+  h.setGuard(true); home({});
+  assert.equal(find(h.draw(), 'NativeBusinessWorkspace').props.moduleId, 'dashboard');
+  assert.equal(h.window.location.hash, '#/dashboard'); assert.equal(h.windows.length, 1);
+  h.unmount();
 });
 
 test('preload readiness is emitted after target listeners and accepts only same company/user/module', async () => {
@@ -151,11 +236,68 @@ for (const [label, value, message] of [
   assert.match(words(tree), message); assert.ok(!nodes(tree).some(node => node.type === 'SecureCompanySelector' || node.type === 'AccessProvider')); h.unmount();
 });
 
+test('recreated root accepts one matching, active company hint only after /me verifies the user', async () => {
+  const fixture = sessionFixture();
+  fixture.companies.push({ ...fixture.companies[0], id: 6 }, { ...fixture.companies[0], id: 7, status: 'archived' });
+  for (const hint of ['9/5', '8/5', '9/7', '9/8', '9/5/7', '09/5']) {
+    const h = harness({ component: 'Home', url: `http://localhost:3001/#/home/${hint}`, fetcher: async () => ok(fixture) });
+    h.sessionStorage.setItem('zhixu-company-id', '6');
+    const tree = await mount(h);
+    assert.equal(h.calls[0].url, '/api/auth/me'); assert.equal(h.window.location.hash, '#/dashboard');
+    if (hint === '9/5') {
+      assert.equal(find(tree, 'BackendProvider').props.companyId, 5);
+      assert.equal(find(tree, h.exports.SecureApplication).props.standalone, false);
+      assert.equal(h.sessionStorage.getItem('zhixu-company-id'), '5');
+    } else {
+      find(tree, 'SecureCompanySelector');
+      assert.equal(h.sessionStorage.getItem('zhixu-company-id'), null);
+    }
+    h.unmount();
+  }
+});
+
 test('Home ignores remembered company and binds a child to its validated company URL', async () => {
   const fixture = sessionFixture(); fixture.companies.push({ ...fixture.companies[0], id: 6, name: '另一家公司' });
   const h = harness({ component: 'Home', standalone: true, fetcher: async () => ok(fixture) }); h.sessionStorage.setItem('zhixu-company-id', '6');
   const tree = await mount(h); assert.equal(find(tree, 'BackendProvider').props.companyId, 5);
   assert.equal(find(tree, 'AccessProvider').props.value.company.id, 5); assert.equal(nodes(tree).find(node => node.type === h.exports.SecureApplication).props.standalone, true); h.unmount();
+});
+
+test('assistant child renders without the business dashboard and clears on sign-out', async () => {
+  const target = { module: 'assistant', sourceModule: 'inventory' };
+  const url = protocol.buildDesktopWindowUrl('http://localhost:3001/', { companyId: 5, userId: 9, target });
+  let signedIn = true, closed = false;
+  const h = harness({ component: 'Home', url, fetcher: async () => signedIn ? ok(sessionFixture()) : { ...ok({}), status: 401 } });
+  h.window.close = () => { closed = true; };
+  const tree = await mount(h);
+  assert.deepEqual(find(tree, h.exports.AssistantDocument).props.initialTarget, target);
+  assert.ok(!nodes(tree).some(node => node.type === 'BackendProvider'));
+  signedIn = false;
+  h.window.dispatchEvent(new Event('zhixu:desktop-session-changed'));
+  assert.ok(!nodes(h.draw()).some(node => node.type === h.exports.AssistantDocument));
+  h.effects(); h.timers(); await tick(); h.draw(); h.effects();
+  assert.equal(closed, true);
+  h.unmount();
+});
+
+test('assistant document accepts only authorized, scoped contexts and keeps review in another window', async () => {
+  const h = harness({ component: 'AssistantDocument', allowed: [...permissions, 'reviews.read'] });
+  const first = h.draw({ initialTarget: { module: 'assistant', sourceModule: 'inventory' } }); h.effects();
+  const payload = { companyId: 5, userId: 9, target: { module: 'assistant', sourceModule: 'orders' } };
+  const receive = detail => h.window.dispatchEvent(new CustomEvent('zhixu:desktop-target', { detail }));
+  assert.equal(find(first, 'AiAssistant').props.module, 'inventory');
+  receive({ ...payload, companyId: 4 }); receive({ ...payload, userId: 8 });
+  receive({ ...payload, target: { ...payload.target, text: 'x' } });
+  assert.equal(find(h.draw(), 'AiAssistant').props.module, 'inventory');
+  receive(payload);
+  const next = find(h.draw(), 'AiAssistant').props;
+  assert.equal(next.module, 'orders'); assert.equal(next.standalone, true);
+  await next.onOpenReview();
+  assert.equal(h.windows[0].target.module, 'review');
+  assert.equal(h.windows[0].companyId, 5); assert.equal(h.windows[0].userId, 9);
+  h.setPermissions(['company.read']);
+  assert.equal(find(h.draw(), 'AiAssistant').props.module, 'account');
+  h.setPermissions([]); assert.match(words(h.draw()), /没有使用 AI 助手/); h.unmount();
 });
 
 test('Home rejects a malformed child scope even with a valid signed-in session', async () => {

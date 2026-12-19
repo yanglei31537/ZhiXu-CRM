@@ -129,6 +129,9 @@ const css = { default: new Proxy({}, { get: (_target, key) => String(key) }) };
 function load(react = React, extras = {}) {
   const exports = {};
   const dependencies = { react, "react/jsx-runtime": runtime, "lucide-react": icons, "../../lib/table-column-layout": helpers,
+    "./CustomFieldValuesEditor": {useCustomFieldDefinitions:()=>({fields:[]})},
+    "./BusinessFields":{useBusinessValues:()=>({values:{}})}, "../../lib/business-field-types":{isExtended:()=>false},
+    "./InlineFieldSettings":{FieldSetupButton:()=>null},
     "./ModalLayer": { default: ({ children, ...props }) => React.createElement("div", props, children) },
     "./ConfigurableDataTable.module.css": css, ...extras };
   vm.runInNewContext(compiled + "\nexports.testComponents={ColumnSettings};", { exports, require: name => { assert.ok(dependencies[name], name); return dependencies[name]; }, console });

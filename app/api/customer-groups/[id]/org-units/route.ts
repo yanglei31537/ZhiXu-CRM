@@ -1,3 +1,4 @@
+import { protectDefinedCustomValues } from "../../../../../lib/enterprise-api-security";
 import { ensureDatabase, jsonError } from "../../../../../db/runtime";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../../lib/auth";
 import { isCustomerOrgUnitType, loadOrgUnitPath, optionalPositiveInteger, positiveInteger } from "../../../../../lib/customer-organization";
@@ -58,10 +59,11 @@ export async function POST(request: Request, context: RouteContext) {
       const duplicate = await transaction.prepare("SELECT id FROM customer_org_units WHERE company_id=? AND customer_id=? AND code=?")
         .bind(companyId, customerId, code).first();
       if (duplicate) return { kind: "duplicate" as const };
+      const customValues = await protectDefinedCustomValues(transaction, companyId, "customer_org_unit", payload.customValues);
       const inserted = await transaction.prepare(`INSERT INTO customer_org_units
-        (company_id,customer_group_id,customer_id,parent_id,code,name,unit_type,status,sort_order)
-        VALUES (?,?,?,?,?,?,?,'active',?) RETURNING id,revision`).bind(
-        companyId, groupId, customerId, parentId, code, name, unitType, sortOrder,
+        (company_id,customer_group_id,customer_id,parent_id,code,name,unit_type,status,sort_order,custom_values)
+        VALUES (?,?,?,?,?,?,?,'active',?,?::jsonb) RETURNING id,revision`).bind(
+        companyId, groupId, customerId, parentId, code, name, unitType, sortOrder, customValues,
       ).first<{ id: number; revision: number }>();
       if (!inserted) throw new Error("部门创建失败");
       await transaction.prepare("INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)")

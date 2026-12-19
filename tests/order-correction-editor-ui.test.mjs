@@ -13,7 +13,7 @@ const math = {}, editor = {};
 vm.runInNewContext(compile(await readFile(new URL("../lib/order-correction-math.ts", import.meta.url), "utf8")), { exports: math, Error });
 vm.runInNewContext(compile(await readFile(new URL("../lib/order-correction-editor.ts", import.meta.url), "utf8")), { exports: editor, Error, require: () => math });
 class TestFormData extends FormData { constructor(form) { super(); for (const [key, value] of form?.entries ?? []) this.append(key, value); } }
-const symbols = Object.fromEntries(["SectionTitle", "SearchBox", "OrdersTable", "OrderListPager", "Badge", "SalesOrderCreateModal", "OrganizationAssignmentFields", "DataMigrationImportModal", "GuardedModalLayer", "OrderOpeningPanel", "OrderMigrationTrace", "ChangeHistory"].map(name => [name, Symbol(name)]));
+const symbols = Object.fromEntries(["SectionTitle", "SearchBox", "OrdersTable", "OrderListPager", "Badge", "SalesOrderCreateModal", "OrganizationAssignmentFields", "DataMigrationImportModal", "GuardedModalLayer", "OrderOpeningPanel", "OrderMigrationTrace", "OrderFieldDetail", "SalesPresetPicker", "ChangeHistory"].map(name => [name, Symbol(name)]));
 function hooks(fetch, options = {}) {
   let cursor = 0, timerId = 0; const slots = [], pending = [], timers = new Map();
   const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => v === b[i]);

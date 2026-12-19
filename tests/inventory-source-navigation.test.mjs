@@ -37,6 +37,9 @@ function harness(name, initialProps = {}, override) {
   const exports = {}, component = name.replace("Page", "Workspace");
   const dependencies = { react, "react/jsx-runtime": jsx, "lucide-react": icons, "../../lib/inventory-source-navigation": navigation,
     "../../lib/business-date": dates, "../../lib/production-ui": numbers, "../../lib/inventory-transfer-ui": transferHelpers, "../../lib/inventory-document-types": documentTypes,
+    "./CustomFieldValuesEditor": {default:Symbol("fields"),useCustomFieldDefinitions:()=>({ready:true,fields:[]})},
+    "./InlineFieldSettings":{FieldSetupButton:Symbol("settings")},
+    "./BusinessFields":{BusinessFields:Symbol("businessFields"),BusinessValues:Symbol("businessValues"),businessFieldPayload:()=>({})},
     "./ModalLayer": { default: Symbol("portal"), notifyWorkspaceNavigation() { navEpoch++; } }, "./ConfigurableDataTable": { default: Symbol("table") },
     "./useDialogDismissGuard": { useDialogDismissGuard: ({ onClose }) => ({ captureProps: {}, requestClose: onClose }) }, [`./${name}.module.css`]: { default: new Proxy({}, { get: (_, key) => String(key) }) },
   };

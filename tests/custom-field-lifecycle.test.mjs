@@ -55,7 +55,7 @@ test("editing active employee fields preserves values belonging to archived defi
 
 test("safe definition updates keep technical identity and stored type stable", async () => {
   const route = await source("app/api/custom-fields/[id]/route.ts");
-  assert.match(route, /assertOnlyKeys\(payload, \["companyId", "revision", "label", "sortOrder"\]\)/);
+  assert.match(route, /assertOnlyKeys\(payload, \["companyId", "revision", "label", "sortOrder", "calculation"\]\)/);
   assert.doesNotMatch(route, /SET field_key=/i);
   assert.doesNotMatch(route, /SET data_type=/i);
   assert.match(route, /operationReason\(payload\.reason/);

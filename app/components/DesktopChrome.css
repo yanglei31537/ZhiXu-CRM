@@ -37,6 +37,13 @@ html[data-desktop-chrome="overlay"] body {
   padding: 0 18px;
   -webkit-app-region: drag;
 }
+.desktop-chrome-home {
+  display: inline-flex; align-items: center; gap: 9px; flex: none;
+  margin: 0 -6px; padding: 4px 6px; background: transparent; border: none;
+  color: inherit; font: inherit; cursor: pointer; -webkit-app-region: no-drag;
+}
+.desktop-chrome-home:hover { background: #304966; }
+.desktop-chrome-home:focus-visible { outline: 2px solid #96caff; outline-offset: 1px; }
 .desktop-chrome-icon { width: 23px; height: 23px; flex: 0 0 23px; background: url("/favicon.svg") center / contain no-repeat; }
 .desktop-chrome-brand { flex: 0 0 auto; font-size: 15px; font-weight: 650; letter-spacing: .07em; }
 .desktop-chrome-brand span { color: #96caff; font-size: 12px; font-weight: 600; letter-spacing: .085em; margin-left: 2px; }
@@ -128,4 +135,27 @@ html[data-desktop-chrome="overlay"] .topbar .system-status:not(.is-error) { colo
 @media (max-width: 720px) {
   html[data-desktop-chrome="overlay"]:has(.native-business-tools) .desktop-chrome-drag-region { padding-right: 170px; }
   html[data-desktop-chrome="overlay"] .native-business-tools > button > span:first-of-type { display: none; }
+}
+
+/* The Windows caption already takes a row. Reserve only the actual gap around short dialogs. */
+@media (max-height: 600px) {
+  html[data-desktop-chrome="overlay"] body .modal-layer { padding-block: 8px; }
+  html[data-desktop-chrome="overlay"] body .modal-layer > .modal-card {
+    max-height: calc(var(--desktop-content-height) - 16px);
+  }
+  html[data-desktop-chrome="overlay"] body .modal-layer > :is(.customer-workspace, .data-migration-modal) {
+    height: calc(var(--desktop-content-height) - 16px);
+  }
+  html[data-desktop-chrome="overlay"] .notification-panel {
+    top: calc(var(--desktop-chrome-height) + 60px);
+    max-height: calc(var(--desktop-content-height) - 72px);
+    overflow-y: auto;
+  }
+}
+/* Resizing across the drawer breakpoint must not leave a transient sidebar gap. */
+html[data-desktop-chrome="overlay"] .enterprise-shell .main-area,
+html[data-desktop-chrome="overlay"] .enterprise-shell .navigation-shell,
+html[data-desktop-chrome="overlay"] .enterprise-shell .module-sidebar { transition: none; }
+@media (max-width: 900px) {
+  html[data-desktop-chrome="overlay"] .navigation-shell:not(.mobile-open) { visibility: hidden; }
 }

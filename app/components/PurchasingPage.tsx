@@ -1,5 +1,6 @@
 "use client";
 import OperationsExportButton from "./OperationsExportButton";
+import { BusinessFields, BusinessValues, businessFieldPayload } from "./BusinessFields";
 import ConfigurableDataTable from "./ConfigurableDataTable";
 
 import { AlertCircle, CheckCircle2, ChevronLeft, ChevronRight, Copy, Pencil, PackageCheck, Plus, RefreshCw, Search, Trash2, X } from "lucide-react";
@@ -9,6 +10,7 @@ import { useDialogDismissGuard } from "./useDialogDismissGuard";
 import { notifyWorkspaceFormSaved } from "./GuardedModalLayer";
 import { businessToday, isStrictCalendarDate } from "../../lib/business-date";
 import { inventorySourceRequestKey } from "../../lib/inventory-source-navigation";
+import { purchaseCreditPreview } from "../../lib/purchase-credit";
 import styles from "./PurchasingPage.module.css";
 
 type Props = { companyId: number; permissions: string[]; targetId?: number | null; targetRequestKey?: string | number; onChanged?: () => void | Promise<void>; onOpenInventoryDocument?: (id: number) => boolean | void; onOpenReceipt?: (id: number) => boolean | void };
@@ -38,7 +40,7 @@ type Order = {
 };
 type ListPayload = { orders: Order[]; total: number; page: number; pageSize: number; options: Options };
 type DetailPayload = { order: Order; options: Options };
-type MutationPayload = { order: Order; replayed: boolean; receipt?: { documentNumber: string } };
+type MutationPayload = { order: Order; replayed: boolean; receipt?: { documentNumber: string; payable?: { id: number; billNumber: string; dueDate: string; amount: string } } };
 type DraftLine = { key: string; id?: number; productId: string; quantity: string; unitPrice: string; taxPercent: string; notes: string; unitConflict?: string };
 type ReceiveLine = { quantity: string; batchNumber: string };
 type MutationAction = "create" | "update_draft" | "copy" | "approve" | "receive" | "cancel" | "close_remaining";
@@ -147,6 +149,7 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
   const canWrite = permissions.includes("suppliers.read") && permissions.includes("suppliers.write");
   const canApprove = permissions.includes("suppliers.read") && permissions.includes("inventory.approve");
   const canReceive = permissions.includes("suppliers.read") && permissions.includes("inventory.write");
+  const canCredit = canReceive && permissions.includes("payments.write");
   const canCloseRemaining = canWrite && permissions.includes("inventory.approve");
   const [data, setData] = useState<ListPayload>({ orders: [], total: 0, page: 1, pageSize: 20, options: EMPTY_OPTIONS });
   const [options, setOptions] = useState<Options>(EMPTY_OPTIONS);
@@ -189,12 +192,15 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
   const [businessDate, setBusinessDate] = useState(() => businessToday());
   const [receiveLines, setReceiveLines] = useState<Record<number, ReceiveLine>>({});
   const [receiptNotes, setReceiptNotes] = useState("");
+  const [onCredit, setOnCredit] = useState(false);
+  const [creditDueDate, setCreditDueDate] = useState("");
   const [reason, setReason] = useState("");
   const [confirmCloseRemaining, setConfirmCloseRemaining] = useState(false);
   const today = businessToday();
   const totalPages = Math.max(1, Math.ceil(data.total / pageSize));
   const pendingLines = detail?.lines?.filter(line => scaled(line.remainingQuantity) > BigInt(0)) || [];
   const receiptBatchManaged = detail?.batchManaged ?? false;
+  const creditAmount = mode === "receive" && onCredit ? purchaseCreditPreview(pendingLines, receiveLines) : null;
   const draftMode = mode === "create" || mode === "update_draft" || mode === "copy";
   const locked = busy || uncertain;
 
@@ -301,6 +307,7 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
     if (next === "close_remaining" && (!canCloseRemaining || !detail || !canEndRemaining(detail))) return;
     detailSequence.current++; productSequence.current++;
     setErrors({}); setModalError(""); setReason(""); setConfirmCloseRemaining(false); setBusinessDate(businessToday()); setReceiptNotes("");
+    setOnCredit(false); setCreditDueDate("");
     setReceiveLines(Object.fromEntries(pendingLines.map(line => [line.id, { quantity: "", batchNumber: "" }])));
     requestIdentity.current = null; setMode(next);
   }
@@ -320,6 +327,10 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
   async function submitAction(action: MutationAction, body: Record<string, unknown>, form?: HTMLFormElement) {
     if (busyRef.current || !active.current || renderSequence !== detailSequence.current) return;
     if (action === "approve" ? !canApprove : action === "receive" ? !canReceive : action === "close_remaining" ? !canCloseRemaining : !canWrite) return;
+    if (form && !requestIdentity.current?.uncertain && ["create","copy","update_draft","receive"].includes(action)) {
+      try { body = { ...body, ...businessFieldPayload(form) }; }
+      catch (error) { setModalError(error instanceof Error ? error.message : "请核对自定义字段"); return; }
+    }
     busyRef.current = true; setBusy(true); setModalError("");
     const payload = { companyId, action, ...body };
     const signature = JSON.stringify(payload);
@@ -333,6 +344,11 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
           body: JSON.stringify({ ...request.payload, requestId: request.key }), signal: AbortSignal.timeout(45000),
         });
         checkedOrder(result?.order);
+        if (request.action === "receive" && request.payload.creditDueDate) {
+          const bill = result.receipt?.payable;
+          if (!bill?.id || !bill.billNumber || bill.dueDate !== request.payload.creditDueDate || bill.amount !== creditAmount)
+            throw new Error("暂时无法确认本次应付，请核对收货结果");
+        }
         if (typeof result.replayed !== "boolean" || (request.payload.id != null && result.order.id !== request.payload.id)
           || (request.action === "copy" && result.order.id === request.payload.sourceOrderId)
           || (request.payload.revision != null && result.order.revision <= Number(request.payload.revision))
@@ -355,8 +371,10 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
       const savedSequence = detailSequence.current;
       if (form) notifyWorkspaceFormSaved(form);
       setDetail(result.order); setDetailId(result.order.id); setMode("detail"); setErrors({});
+      const bill = result.receipt?.payable;
       const message = request.action === "create" ? "采购草稿已保存" : request.action === "update_draft" ? "采购草稿修改已保存，原版本保留" : request.action === "copy" ? "已复制并保存为独立采购草稿，原单未改变" : request.action === "approve" ? "采购单已审核，可以登记收货" : request.action === "cancel" ? "采购单已取消，历史记录保留" : request.action === "close_remaining" ? "剩余采购已结束，已收货、库存与往来记录未改变" : `收货已入库${result.receipt ? `：${result.receipt.documentNumber}` : ""}`;
-      savedMessage.current = result.replayed ? `${message}（已确认此前提交成功，未重复执行）` : message;
+      const confirmation = bill ? message + "，已确认应付 " + money(bill.amount) + "，到期日 " + bill.dueDate + "，账单 " + bill.billNumber + "。尚未付款" : message;
+      savedMessage.current = result.replayed ? confirmation + "（已确认此前提交成功，未重复执行）" : confirmation;
       setFeedback(savedMessage.current);
       setRefresh(value => value + 1);
       // A secondary view refresh must not turn a committed purchase into a failed transaction.
@@ -408,9 +426,15 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
       selected.push({ purchaseOrderLineId: line.id, quantity: value.quantity.trim(), batchNumber: receiptBatchManaged ? value.batchNumber.trim() : "" });
     }
     if (!selected.length) next.lines = "至少填写一行大于0的本次收货数量";
+    if (onCredit) {
+      if (!canCredit) { setModalError("确认赊购应付需要收付款登记权限。"); return; }
+      if (!isStrictCalendarDate(creditDueDate) || creditDueDate < businessDate) next.creditDueDate = "请填写有效到期日，不能早于收货日期";
+      if (creditAmount === "0.00" && selected.length) next.lines = "本次含税金额为零，不能确认应付。可取消赊购后单独入库。";
+      if (creditAmount === null && !Object.values(next).some(Boolean)) next.lines = "本次应付无法计算，请核对数量、单价和税率。";
+    }
     setErrors(next);
     if (Object.values(next).some(Boolean)) { setModalError("收货尚未提交，请修正下方标红的内容。"); return; }
-    void submitAction("receive", { id: detail.id, revision: detail.revision, businessDate, notes: receiptNotes, lines: selected }, event.currentTarget);
+    void submitAction("receive", { id: detail.id, revision: detail.revision, businessDate, notes: receiptNotes, lines: selected, ...(onCredit ? { creditDueDate } : {}) }, event.currentTarget);
   }
   function submitCloseRemaining(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -437,7 +461,7 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
         <OperationsExportButton companyId={companyId} module="purchasing" permissions={permissions} filters={{ q: query, status }} disabled={loading || !!loadError} />
         <button className="icon-text-btn" type="submit">查询</button><span className="muted">共 {data.total} 单</span>
       </form>
-      {loadError ? <div className={styles.empty} role="alert"><AlertCircle size={28} /><strong>{loadError}</strong><button className="icon-text-btn" onClick={() => setRefresh(value => value + 1)}>重新加载</button></div> : <ConfigurableDataTable<Order> tableId="purchasing.list" tableLabel="采购订单" rows={data.orders} rowKey="id" loading={loading}
+      {loadError ? <div className={styles.empty} role="alert"><AlertCircle size={28} /><strong>{loadError}</strong><button className="icon-text-btn" onClick={() => setRefresh(value => value + 1)}>重新加载</button></div> : <ConfigurableDataTable<Order> tableId="purchasing.list" customEntityType="purchase_order" tableLabel="采购订单" rows={data.orders} rowKey="id" loading={loading}
         empty={<><PackageCheck size={28} /><strong>{query || status ? "没有符合条件的采购单" : "暂无采购单"}</strong>{canWrite && !query && !status && <button className="icon-text-btn" onClick={openCreate}>录入第一笔采购</button>}</>}
         columns={[
           { key: "orderNumber", label: "采购单号", defaultWidth: 210, requiredVisible: true, render: order => <button className={styles.link} onClick={() => void openDetail(order.id)}>{order.orderNumber}</button> },
@@ -471,6 +495,7 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
               <label className="wide"><span>备注</span><textarea aria-label="采购备注" value={notes} onChange={event => setNotes(event.target.value)} maxLength={1000} rows={2} /></label>
               {mode !== "create" && <label className="wide"><span>{mode === "copy" ? "复制原因" : "修改原因"} *</span><textarea aria-label="采购操作原因" value={reason} onChange={event => setReason(event.target.value)} aria-invalid={!!errors.reason} maxLength={500} rows={2} /><FieldError message={errors.reason} /></label>}
             </div>
+            <BusinessFields companyId={companyId} entityType="purchase_order" recordId={mode === "create" ? undefined : detail?.id} />
             {(!options.suppliers.length || !options.warehouses.length) && <p className={styles.hint}>请先在商品与供应商、仓库管理中建立启用的供应商和仓库。</p>}
             <div className={styles.lineToolbar}><strong>商品明细</strong><label data-workspace-filter className="search-box"><Search size={15} /><input aria-label="搜索候选商品" placeholder="商品编码 / 名称 / 规格" value={productQuery} maxLength={120} onChange={event => setProductQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void searchProducts(); } }} /></label><button className="icon-text-btn" type="button" disabled={productLoading} onClick={() => void searchProducts()}>{productLoading ? "搜索中…" : "搜索商品"}</button></div>
             <p className={styles.hint}>单价为未税价格，税率填写百分比。候选商品最多显示100项，可搜索更多商品。</p>
@@ -506,6 +531,8 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
         {detail && !draftMode && mode !== "version" && !detailLoading && <>
           <div className={styles.summary}><div><span>供应商</span><strong>{detail.supplierName}</strong></div><div><span>收货仓库</span><strong>{detail.warehouseName}</strong></div><div><span>订单日期</span><strong>{detail.orderDate}</strong></div><div><span>状态</span><strong>{STATUS[detail.status]}</strong></div><div><span>未税金额</span><strong>{money(detail.amountExcludingTax)}</strong></div><div><span>税额</span><strong>{money(detail.taxAmount)}</strong></div><div><span>含税金额</span><strong>{money(detail.amountIncludingTax)}</strong></div><div><span>已收 / 订购数量</span><strong>{detail.receivedQuantity} / {detail.quantity}</strong></div></div>
           {mode === "detail" && <>
+            {onCredit && canCredit && feedback && <p className={styles.success} role="status">{feedback}</p>}
+            <BusinessValues companyId={companyId} entityType="purchase_order" recordId={detail.id} />
             <CloseSummary order={detail} />
             {detail.copiedFrom && <p className={styles.hint}>复制来源：<button type="button" className={styles.link} disabled={locked} onClick={() => void openDetail(detail.copiedFrom!.id)}>{detail.copiedFrom.orderNumber}</button> · 原版本 V{detail.copiedFrom.revision}（当前采购单独立处理，不改变来源单）</p>}
             <div className={styles.detailActions}>{canWrite && detail.status === "draft" && scaled(detail.receivedQuantity) === BigInt(0) && !detail.receipts?.length && <button type="button" className="primary-btn" disabled={locked} onClick={() => openDraft("update_draft")}><Pencil size={16} />编辑草稿</button>}{canWrite && <button type="button" className="icon-text-btn" disabled={locked} onClick={() => openDraft("copy")}><Copy size={16} />复制为新草稿</button>}{canApprove && detail.status === "draft" && <button className="primary-btn" onClick={() => openAction("approve")}><CheckCircle2 size={16} />审核采购单</button>}{canReceive && actionEligible && <button className="primary-btn" onClick={() => openAction("receive")}><PackageCheck size={16} />登记收货入库</button>}{canCloseRemaining && canEndRemaining(detail) && <button type="button" className="danger-btn" disabled={locked} onClick={() => openAction("close_remaining")}>结束剩余采购</button>}{canWrite && ["draft", "approved"].includes(detail.status) && scaled(detail.receivedQuantity) === BigInt(0) && <button className="danger-btn" onClick={() => openAction("cancel")}>取消采购单</button>}<button className="icon-text-btn" onClick={() => void openDetail(detail.id)}><RefreshCw size={15} />刷新详情</button></div>
@@ -533,8 +560,19 @@ function PurchasingWorkspace({ companyId, permissions, targetId, targetRequestKe
               <div className={styles.lineToolbar}><strong>本次收货明细</strong><button className="icon-text-btn" type="button" data-dirty-action onClick={() => setReceiveLines(current => Object.fromEntries(pendingLines.map(line => [line.id, { quantity: line.remainingQuantity, batchNumber: current[line.id]?.batchNumber || "" }])))}>填入全部待收数量</button><button className="icon-text-btn" type="button" data-dirty-action onClick={() => setReceiveLines(current => Object.fromEntries(pendingLines.map(line => [line.id, { quantity: "", batchNumber: current[line.id]?.batchNumber || "" }])))}>清空本次数量</button></div>
               <p className={styles.hint}>只填写本次实际收到的数量；留空或0表示本次不收该商品。历史日期不得早于该商品批次最近一次库存变动。</p><FieldError message={errors.lines} />
               <div className={`data-table-wrap ${styles.receiveTable}`}><table className="data-table"><thead><tr><th>商品</th><th>订购 / 已收</th><th>待收数量</th><th>本次收货数量</th><th>批次号{receiptBatchManaged ? " *" : ""}</th></tr></thead><tbody>{pendingLines.map(line => <tr key={line.id}><td><strong>{line.productCode}</strong><div>{line.productName}</div></td><td>{line.quantity} / {line.receivedQuantity}</td><td>{line.remainingQuantity} {line.unit}</td><td><input inputMode="decimal" maxLength={19} aria-label={`${line.productCode}本次收货数量`} aria-invalid={!!errors[`${line.id}.quantity`]} value={receiveLines[line.id]?.quantity || ""} placeholder="本次不收" onChange={event => setReceiveLines(current => ({ ...current, [line.id]: { ...current[line.id], quantity: event.target.value } }))} /><FieldError message={errors[`${line.id}.quantity`]} /></td><td><input maxLength={100} disabled={!receiptBatchManaged} placeholder={receiptBatchManaged ? "填写到货批次" : "该仓库不管理批次"} aria-label={`${line.productCode}批次号`} aria-invalid={!!errors[`${line.id}.batchNumber`]} value={receiveLines[line.id]?.batchNumber || ""} onChange={event => setReceiveLines(current => ({ ...current, [line.id]: { ...current[line.id], batchNumber: event.target.value } }))} /><FieldError message={errors[`${line.id}.batchNumber`]} /></td></tr>)}</tbody></table></div>
+              {canCredit && <>
+                <label className={styles.closeConfirmation}><input type="checkbox" checked={onCredit} onChange={event => setOnCredit(event.target.checked)} />赊购 · 确认应付</label>
+                {onCredit && <>
+                  <div className="form-grid">
+                    <label><span>本批应付（含税）</span><input readOnly value={creditAmount === null ? "请核对数量" : money(creditAmount)} /></label>
+                    <label><span>赊购到期日 *</span><input type="date" min={businessDate} required value={creditDueDate} aria-invalid={!!errors.creditDueDate} onChange={event => setCreditDueDate(event.target.value)} /><FieldError message={errors.creditDueDate} /></label>
+                  </div>
+                  <p className={styles.hint}>按本次实际收货金额生成一笔供应商应付。付款后再到往来台账登记，本次不产生资金流水。</p>
+                </>}
+              </>}
+              {permissions.includes("inventory.read") && <BusinessFields companyId={companyId} entityType="purchase_receipt" />}
               <div className={`form-grid ${styles.receiptNotes}`}><label className="wide"><span>收货备注</span><textarea rows={2} maxLength={1000} value={receiptNotes} onChange={event => setReceiptNotes(event.target.value)} /></label></div>
-            </fieldset><div className={styles.footer}><button type="button" className="secondary-btn" disabled={locked} data-dialog-dismiss onClick={() => { if (busyRef.current || requestIdentity.current?.uncertain) return; detailSequence.current++; setMode("detail"); }}>返回详情</button><button className="primary-btn" disabled={busy || !canReceive}>{busy ? "入库中…" : uncertain ? "重试确认上次结果" : "确认收货并入库"}</button></div>
+            </fieldset><div className={styles.footer}><button type="button" className="secondary-btn" disabled={locked} data-dialog-dismiss onClick={() => { if (busyRef.current || requestIdentity.current?.uncertain) return; detailSequence.current++; setMode("detail"); }}>返回详情</button><button className="primary-btn" disabled={busy || !canReceive || (onCredit && !canCredit)}>{busy ? "入库中…" : uncertain ? "重试确认上次结果" : onCredit ? "确认入库并挂应付" : "确认收货并入库"}</button></div>
           </form>}
         </>}
       </div>

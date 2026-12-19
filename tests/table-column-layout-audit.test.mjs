@@ -116,6 +116,9 @@ function dialogHarness() {
   const react = { ...React, useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial; return [slots[index], value => { slots[index] = typeof value === "function" ? value(slots[index]) : value; }]; },
     useRef(value) { const index = cursor++; return slots[index] ??= { current: value }; }, useEffect() {} };
   const exports = {}, dependencies = { react, "react/jsx-runtime": jsx, "lucide-react": icons, "../../lib/table-column-layout": layoutModule,
+    "./CustomFieldValuesEditor": {useCustomFieldDefinitions:()=>({fields:[]})},
+    "./BusinessFields":{useBusinessValues:()=>({values:{}})}, "../../lib/business-field-types":{isExtended:()=>false},
+    "./InlineFieldSettings":{FieldSetupButton:()=>null},
     "./ModalLayer": { default: Symbol("modal") }, "./useDialogDismissGuard": { useDialogDismissGuard: ({ onClose }) => ({ markClean() {}, requestClose: onClose, captureProps: {} }) },
     "./ConfigurableDataTable.module.css": { default: new Proxy({}, { get: (_target, key) => String(key) }) } };
   vm.runInNewContext(compile(componentSource) + "\nexports.auditColumnSettings=ColumnSettings;", { exports, require: name => { assert.ok(name in dependencies, `unexpected import ${name}`); return dependencies[name]; }, window: { setTimeout() {}, clearTimeout() {} } });

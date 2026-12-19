@@ -1,3 +1,4 @@
+import { mutateWithFields } from "../../../lib/business-fields";
 import { ensureDatabase, jsonError } from "../../../db/runtime";
 import { AuthError, requireCompanyPermission, requireMutationOrigin } from "../../../lib/auth";
 import { enumValue, noStore, plainObject, positiveInteger } from "../../../lib/enterprise-api-security";
@@ -29,7 +30,9 @@ export async function POST(request: Request) {
       action === "receive" ? "inventory.write" : action === "approve" ? "inventory.approve" : "suppliers.write");
     if (action === "receive" || action === "approve" || action === "update_draft" || action === "copy" || action === "close_remaining") await requireCompanyPermission(request, companyId, "suppliers.read");
     if (action === "close_remaining") await requireCompanyPermission(request, companyId, "inventory.approve");
-    const result = await mutatePurchasing(await ensureDatabase(), companyId, auth.user, payload);
+    const entity = action === "receive" ? "purchase_receipt" : ["create", "copy", "update_draft"].includes(action) ? "purchase_order" : null;
+    const result = await mutateWithFields(await ensureDatabase(), companyId, entity, payload, action === "receive" ? "receipt" : "order",
+      (tx, base) => mutatePurchasing(tx, companyId, auth.user, base, auth.permissions.includes("payments.write")), action === "update_draft");
     return noStore(Response.json(result, { status: ["create", "copy"].includes(action) && !result.replayed ? 201 : 200 }));
   } catch (error) {
     if (error instanceof AuthError && "fieldErrors" in error) return noStore(Response.json({ error: error.message, code: error.code, fieldErrors: error.fieldErrors }, { status: error.status }));

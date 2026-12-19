@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import * as protocol from '../lib/desktop-window-protocol.mjs';
+import { consumeDesktopHomeCompany, openDesktopBusinessWindow, openWorkspaceHome } from '../lib/desktop-window.ts';
 import { createDesktopWindowManager, DESKTOP_CHANNELS, isAllowedNavigation, normalizeServerUrl, readDesktopOptions, safeWindowBounds } from '../desktop/window-manager.mjs';
 
 const serverUrl = 'http://127.0.0.1:3001';
@@ -63,7 +64,7 @@ test('native windows fit the selected desktop display without becoming workspace
   assert.deepEqual(options.webPreferences, { preload: '/safe/preload.cjs', sandbox: true, contextIsolation: true, nodeIntegration: false, additionalArguments: ['--zhixu-window-chrome=overlay-v1'], nodeIntegrationInWorker: false, nodeIntegrationInSubFrames: false, webSecurity: true, allowRunningInsecureContent: false, webviewTag: false, navigateOnDragDrop: false });
   for (const win of h.windows) {
     assert.equal(win.options.titleBarStyle, 'hidden');
-    assert.deepEqual(win.options.titleBarOverlay, { color: '#12243d', symbolColor: '#f4f8ff', height: 44 });
+    assert.deepEqual(win.options.titleBarOverlay, { color: '#ffffff', symbolColor: '#424440', height: 44 });
     assert.equal(win.options.icon, '/safe/zhixu.png');
     assert.notEqual(win.options.frame, false, 'native controls/resize remain available');
   }
@@ -101,6 +102,155 @@ test('user/company/module window identities stay separate and children cannot ch
   assert.equal((await h.manager.openBusinessWindow(h.event(h.windows[1]), request({ module: 'customers' }, { companyId: 51 }))).opened, false);
   assert.equal((await h.manager.openBusinessWindow(h.event(h.windows[1]), request({ module: 'customers' }))).opened, true);
   assert.equal(h.manager.size, 5);
+});
+
+test('assistant is independent, restores without reload, and follows a scoped child back to review', async () => {
+  const h = fixture(); await h.manager.loadRoot();
+  const root = h.event(h.windows[0]);
+  await h.manager.openBusinessWindow(root, request({ module: 'assistant', sourceModule: 'dashboard' }));
+  const assistant = h.windows[1];
+  assert.equal(assistant.options.title, '智序 · AI 助手');
+  assert.equal(assistant.options.parent, undefined);
+  assert.deepEqual([assistant.options.width, assistant.options.minWidth], [580, 390]);
+  assert.ok(assistant.options.x < 0 && assistant.options.x + assistant.options.width <= 0);
+  assert.notEqual(assistant.options.minimizable, false);
+  assert.notEqual(assistant.options.resizable, false);
+  const loads = assistant.loads.length;
+  assistant.minimized = true;
+  await h.manager.openBusinessWindow(root, request({ module: 'crm' }));
+  const child = h.event(h.windows[2]);
+  const next = request({ module: 'assistant', sourceModule: 'crm', conversationId: 'a207f741-b18b-44c4-908d-96fbef8c428a' });
+  assert.equal((await h.manager.openBusinessWindow(child, next)).opened, true);
+  assert.equal(h.windows.length, 3);
+  assert.equal(assistant.loads.length, loads);
+  assert.equal(assistant.minimized, false);
+  assert.deepEqual(assistant.webContents.sent.at(-1), { channel: DESKTOP_CHANNELS.target, data: next });
+  assert.equal((await h.manager.openBusinessWindow(child, { ...next, companyId: 2 })).opened, false);
+  assert.equal((await h.manager.openBusinessWindow(h.event(assistant), request({ module: 'review' }))).opened, true);
+  assert.equal(h.windows[3].options.title, '智序 · 待审核订单');
+  assert.equal((await h.manager.openBusinessWindow(root, { ...next, companyId: 2 })).opened, true);
+  assert.equal(h.windows.length, 5);
+});
+
+function renderer(h, win) {
+  return {
+    location: new URL(win.webContents.getURL()),
+    zhixuDesktop: { isDesktop: true, openBusinessWindow: req => h.manager.openBusinessWindow(h.event(win), req) },
+  };
+}
+
+test('home logo restores and focuses the live root without navigating or closing either page', async () => {
+  const h = fixture(); await h.manager.loadRoot();
+  const root = h.windows[0];
+  await h.manager.openBusinessWindow(h.event(root), request());
+  const child = h.windows[1];
+  const visits = h.windows.map(win => [...win.loads]);
+  root.minimized = true; root.visible = false; root.webContents.sent = [];
+  const previous = root.focusCount;
+  assert.deepEqual(await openWorkspaceHome(renderer(h, child)), { opened: true });
+  assert.equal(root.minimized, false); assert.equal(root.visible, true); assert.equal(root.focusCount, previous + 1);
+  assert.deepEqual(root.webContents.sent, [{ channel: DESKTOP_CHANNELS.target, data: request({ module: 'dashboard' }) }]);
+  assert.deepEqual(h.windows.map(win => win.loads), visits);
+  assert.equal(child.isDestroyed(), false);
+});
+
+test('home from assistant recreates one full root with verified company after close, keeping the assistant draft mounted', async () => {
+  const h = fixture(); await h.manager.loadRoot();
+  const root = h.windows[0];
+  await h.manager.openBusinessWindow(h.event(root), request({ module: 'assistant', sourceModule: 'crm' }));
+  const assistant = h.windows[1], visits = [...assistant.loads];
+  root.close(); assert.equal(h.manager.rootWindow, null);
+  const page = renderer(h, assistant);
+  const results = await Promise.all([openWorkspaceHome(page), openWorkspaceHome(page)]);
+  assert.ok(results.every(result => result.opened));
+  assert.equal(h.windows.length, 3); assert.equal(h.manager.size, 2);
+  const home = h.manager.rootWindow;
+  assert.equal(home.maximized, true); assert.equal(home.focusCount > 0, true);
+  assert.deepEqual(home.loads, [startupUrl, `${serverUrl}/#/home/7/50`]);
+  assert.equal(assistant.isDestroyed(), false); assert.deepEqual(assistant.loads, visits);
+  const restored = renderer(h, home);
+  const storage = new Map();
+  restored.sessionStorage = { setItem: (key, value) => storage.set(key, value) };
+  restored.history = { replaceState(_state, _title, url) { restored.location = new URL(url, serverUrl); } };
+  const session = { user: { id: 7 }, companies: [{ id: 50, status: 'active' }] };
+  assert.equal(consumeDesktopHomeCompany(session, restored), 50);
+  assert.equal(restored.location.href, `${serverUrl}/#/dashboard`);
+  assert.equal(storage.get('zhixu-company-id'), '50');
+  assert.equal(consumeDesktopHomeCompany(session, restored), 0, 'hint is consumed only once');
+});
+
+test('a child cannot forge the company, user, detail, URL or frame of a home request', async () => {
+  const h = fixture(); await h.manager.loadRoot();
+  const root = h.windows[0]; await h.manager.openBusinessWindow(h.event(root), request());
+  const child = h.windows[1]; root.close();
+  const valid = request({ module: 'dashboard' });
+  for (const invalid of [{ ...valid, companyId: 51 }, { ...valid, userId: 8 }, request({ module: 'dashboard', id: 1 }), { ...valid, url: 'https://invalid.test/' }]) {
+    assert.equal((await h.manager.openBusinessWindow(h.event(child), invalid)).opened, false);
+  }
+  assert.equal((await h.manager.openBusinessWindow({ ...h.event(child), senderFrame: {} }, valid)).opened, false);
+  assert.equal(h.manager.rootWindow, null);
+});
+
+test('browser home focuses a safe opener, or creates a clean root if its opener has closed', async () => {
+  const scope = request();
+  const url = protocol.buildDesktopWindowUrl(serverUrl, scope);
+  const messages = []; let focused = 0, openedName, replacement;
+  const root = { location: new URL(serverUrl), postMessage: (...data) => messages.push(data), focus: () => focused++ };
+  const child = { location: new URL(url), opener: root };
+  assert.deepEqual(await openWorkspaceHome(child), { opened: true });
+  assert.deepEqual(messages, [[{ type: 'zhixu:desktop-target', ...request({ module: 'dashboard' }) }, serverUrl]]);
+  root.closed = true;
+  child.open = (address, name) => {
+    assert.equal(address, ''); openedName = name;
+    return { location: { href: 'about:blank', replace: value => { replacement = value; } }, focus: () => focused++ };
+  };
+  assert.deepEqual(await openWorkspaceHome(child), { opened: true });
+  assert.match(openedName, /c50-u7-dashboard-home$/); assert.equal(replacement, `${serverUrl}/#/home/7/50`);
+  assert.equal(focused, 2); assert.equal(child.location.href, url);
+  child.open = () => null;
+  assert.equal((await openWorkspaceHome(child)).opened, false);
+});
+
+test('each custom function gets a separate native window and revisiting it only focuses its draft', async () => {
+  const h = fixture(); await h.manager.loadRoot();
+  const root = h.event(h.windows[0]);
+  const custom = id => request({ module: 'custom-modules', id });
+  for (const id of [41, 42]) {
+    assert.deepEqual(await h.manager.openBusinessWindow(root, custom(id)), { opened: true });
+    const win = h.windows.at(-1), url = new URL(win.webContents.getURL());
+    assert.equal(win.options.title, '智序 · 自定义功能');
+    assert.deepEqual(protocol.readDesktopWindowTarget(url.search, url.hash), custom(id).target);
+  }
+  const first = h.windows[1], visits = [...first.loads], previous = first.focusCount;
+  first.webContents.sent = [];
+  await h.manager.openBusinessWindow(root, custom(41));
+  assert.equal(h.windows.length, 3); assert.equal(first.focusCount, previous + 1);
+  assert.deepEqual(first.loads, visits); assert.deepEqual(first.webContents.sent, []);
+});
+
+test('browser reuses only the exact custom function and never resets a live form', async t => {
+  const tabs = new Map();
+  const previous = globalThis.window;
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  globalThis.window = {
+    location: new URL(serverUrl), screen: { availWidth: 1440, availHeight: 900 },
+    open(address, name) {
+      assert.equal(address, '');
+      if (!tabs.has(name)) tabs.set(name, {
+        location: { href: 'about:blank', replace(url) { tabs.get(name).location = new URL(url); } },
+        focusCount: 0, focus() { this.focusCount++; },
+        postMessage() { assert.fail('refocusing a function must not reapply its target'); },
+      });
+      return tabs.get(name);
+    },
+  };
+  const custom = id => request({ module: 'custom-modules', id });
+  for (const id of [41, 42, 41]) assert.deepEqual(await openDesktopBusinessWindow(custom(id)), { opened: true });
+  const [first, second] = tabs.values();
+  assert.equal(tabs.size, 2); assert.equal(first.focusCount, 2); assert.equal(second.focusCount, 1);
+  first.location = second.location;
+  assert.equal((await openDesktopBusinessWindow(custom(41))).opened, false);
+  assert.equal(first.focusCount, 2);
 });
 
 test('all protocol modules have native Chinese window titles', async () => {

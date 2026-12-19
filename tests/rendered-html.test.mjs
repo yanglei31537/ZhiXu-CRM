@@ -32,7 +32,11 @@ test("production Next.js bundle contains authentication and service configuratio
   assert.ok(bundleFiles.length > 0, "next build must produce JavaScript assets");
 
   const bundle = (await Promise.all(bundleFiles.map(source))).join("\n");
-  assert.match(bundle, /智能采集 AI 服务/);
+  assert.match(bundle, /添加 AI 服务/);
+  assert.match(bundle, /公司默认服务/);
+  assert.match(bundle, /保存分流/);
+  assert.match(bundle, /导入 JSON 配置/);
+  assert.match(bundle, /下载 JSON 模板/);
   assert.match(bundle, /测试地址与鉴权/);
   assert.match(bundle, /gpt-5\.4-mini/);
   assert.match(bundle, /新服务将以停用状态保存/);
@@ -132,6 +136,10 @@ test("service configuration routes enforce company scope, edit revisions and saf
   assert.match(collectionRoute, /0, values\.timeoutSeconds, values\.maxRetries, "inactive"/);
   assert.match(itemRoute, /WHERE id=\? AND company_id=\?/);
   assert.match(itemRoute, /启用前必须先完成连接测试/);
+  assert.match(itemRoute, /connectionChanged && current\.enabled/);
+  assert.match(itemRoute, /INSERT INTO ai_service_routes/);
+  assert.doesNotMatch(itemRoute, /UPDATE service_configs SET enabled=0/);
+  assert.match(collectionRoute, /readAiRoutes\(db, companyId\)/);
   assert.match(itemRoute, /last_test_status='not_tested'/);
   assert.match(itemRoute, /revision=revision\+1/);
   assert.match(itemRoute, /const expectedRevision = Number\(payload\.revision\)/);
@@ -164,7 +172,7 @@ test("smart intake uses encrypted company service settings, OSS V4 signing and s
   assert.match(extractor, /config\.provider === "alibaba_bailian"/);
   assert.match(extractor, /enable_thinking: false/);
   assert.match(extractor, /response_format: \{ type: "json_object" \}/);
-  assert.match(extractor, /只返回JSON对象/);
+  assert.match(extractor, /只返回\s*JSON\s*对象/);
   assert.match(extractor, /ALIBABA_BAILIAN_IMAGE_LIMIT_BYTES = 7 \* 1024 \* 1024/);
   assert.match(extractor, /阿里百炼图片不能超过 7MB/);
   assert.match(extractor, /DEMO_MODE/);
