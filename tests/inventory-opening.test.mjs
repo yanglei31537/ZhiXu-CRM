@@ -47,7 +47,7 @@ test("permissions distinguish warehouse preparation, approval, reversal and actu
 });
 test("opening lines provide historical document identities and protect even zero-quantity product units", async () => {
   assert.match(await read("lib/inventory-documents-service.ts"), /LEFT JOIN inventory_opening_lines op/);
-  assert.match(await read("app/api/products/route.ts"), /EXISTS \(SELECT 1 FROM inventory_opening_lines WHERE product_id=\? AND company_id=\?\)/);
+  assert.match(await read("lib/product-mutations.ts"), /EXISTS \(SELECT 1 FROM inventory_opening_lines WHERE product_id=\? AND company_id=\?\)/);
   const fields = await read("lib/migration-v2.ts");
   for (const field of ["unit", "sourceAmount", "costBasis", "reservedQuantity", "locationCode", "zeroCostReason"]) assert.ok(fields.split("inventory_opening:")[1].split("],")[0].includes(`"${field}"`));
 });

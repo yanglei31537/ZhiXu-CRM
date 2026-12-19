@@ -219,6 +219,15 @@ try {
   assert.equal((await pool.query("SELECT diagnostic_json->>'stage' AS stage FROM ai_tasks WHERE id=$1",[overShip])).rows[0].stage,"business.review");
   assert.ok(!(await readAiConversation(db,scope,conversationId)).tasks.find(t=>t.id===overShip).diagnostic);
   pass("over-receipt, over-shipment and missing batches roll back; review failures record admin-only diagnostics");
+  const { validateAiBatch } = await import("./validate-ai-batch.mjs");
+  let outboundAttempts = 0;
+  globalThis.fetch = async () => { outboundAttempts++; throw new Error("Batch validation must run offline"); };
+  try {
+    await validateAiBatch({pool,db,headers,scope,conversationId,get,pass});
+    assert.equal(outboundAttempts,0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
   console.log(`Validated ${groups} groups on isolated PostgreSQL.`);
   if (process.argv.includes("--preview")) {
     await mkdir(new URL("../output/playwright/", import.meta.url), { recursive: true });

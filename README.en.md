@@ -1,4 +1,4 @@
-# ZhiXu CRM · 1.1.0
+# ZhiXu CRM · 1.2.0
 
 [简体中文](README.md) · **English**　|　[Company server](docs/install.en.md) · [Local trial](docs/quickstart.en.md) · [Linux or cloud](docs/cloud-deployment.en.md) · [License](LICENSE)
 
@@ -19,7 +19,7 @@ The interface is currently in Simplified Chinese. The English guides include the
 
 The source archive includes the server, web interface, desktop entry points and build scripts. Windows installers must be built separately. The archive contains no preconfigured company database, customer files, passwords or service keys.
 
-**Security update.** The main branch adds login protection, Windows gateway timeouts and [pre-release security checks](docs/security-checks.md#english) after the original `v1.1.0` tag. Existing installations and the old tag remain unchanged. Pin and record the commit you tested before deployment.
+**Security update.** Version `v1.2.0` includes login protection, Windows gateway timeouts and [pre-release security checks](docs/security-checks.md#english). Existing installations and the old tag remain unchanged. Pin and record the commit you tested before deployment.
 
 ## What teams can do
 
@@ -33,6 +33,12 @@ The source archive includes the server, web interface, desktop entry points and 
 | Shared email | Match incoming messages to contacts, track read status and draft replies. Configure inbound and outbound mail separately. |
 
 Next.js and TypeScript serve the application. PostgreSQL stores business records. A Rust command-line tool handles selected spreadsheet checks, filters and calculations. Business services enforce permissions, review and database writes. Spreadsheet processing time alone does not measure a complete import.
+
+## What changed in 1.2.0
+
+- The [AI assistant](docs/assistant-batch.md) can prepare several linked actions and create sales orders from text. It checks stated totals against line items and waits for employee confirmation.
+- Preview up to 200 spreadsheet rows and confirm up to 10 actions at a time. The assistant respects employee permissions for custom modules, checks access again on submission and records the employee in the audit log.
+- Product codes can contain Chinese characters. Import checks flag possible category rows when parent and child codes occur in the same data set.
 
 ## What changed in 1.1.0
 

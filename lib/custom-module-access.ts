@@ -10,18 +10,28 @@ const groupAccess: Record<ModuleDefinition["group"], [CompanyPermission, Company
 };
 type Row = { id: number; revision: number; status: BusinessModule["status"]; definition: ModuleDefinition };
 
-export async function accessibleModules(db: PostgresDatabase, companyId: number, permissions: CompanyPermission[], id?: number, lock = false) {
+/** Return the actual grant used, so saved results can be gated by the same permissions. */
+export function modulePermissions(def: ModuleDefinition, permissions: readonly string[], write: boolean): CompanyPermission[] | null {
+  if (def.access === "team") {
+    const [view, edit] = groupAccess[def.group];
+    const required: CompanyPermission[] = [view];
+    if (def.group === "production") required.push("products.read");
+    if (write) required.push(edit);
+    if (required.every(p => permissions.includes(p))) return required;
+  }
+  return permissions.includes("custom_fields.manage") ? ["custom_fields.manage"] : null;
+}
+
+export async function accessibleModules(db: PostgresDatabase, companyId: number, permissions: readonly string[], id?: number, lock = false) {
   const manager = permissions.includes("custom_fields.manage");
   const result = await db.prepare(`SELECT id,revision,status,definition FROM custom_modules WHERE company_id=?${id ? " AND id=?" : ""}
     ORDER BY id ${lock ? "FOR UPDATE" : ""}`).bind(companyId,...(id ? [id] : [])).all<Row>();
   const modules: BusinessModule[] = [];
   for (const row of result.results) {
     const def = row.definition;
-    const [read,write] = groupAccess[def.group];
-    if (!manager && (def.access !== "team" || row.status === "archived" || !permissions.includes(read)
-      || (def.group === "production" && !permissions.includes("products.read")))) continue;
+    if ((!manager && row.status === "archived") || !modulePermissions(def,permissions,false)) continue;
     modules.push({ ...def, id: row.id, revision: row.revision, status: row.status,
-      canWrite: row.status === "active" && (manager || permissions.includes(write)),
+      canWrite: row.status === "active" && !!modulePermissions(def,permissions,true),
       canApprove: row.status === "active" && permissions.includes("finance.read") && permissions.includes("payments.write"),
     });
   }

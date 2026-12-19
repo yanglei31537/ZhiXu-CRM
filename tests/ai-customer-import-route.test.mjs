@@ -59,7 +59,7 @@ function post(action, headers = {}, body = contents) {
     { method: "POST", headers: { Origin: "https://crm.test", ...headers }, body }));
 }
 
-test("unauthorized, oversized, or unconfirmed requests stop before any SQL", async () => {
+test("rejected requests only log attempts by authenticated members", async () => {
   assert.equal((await post("preview", { Origin: "https://other.test" })).status, 403);
   const permissions = testAuth.permissions;
   try {
@@ -70,7 +70,13 @@ test("unauthorized, oversized, or unconfirmed requests stop before any SQL", asy
   } finally { testAuth.permissions = permissions; }
   assert.equal((await post("preview", {}, new Uint8Array(2 * 1024 * 1024 + 1))).status, 413);
   assert.equal((await post("commit")).status, 400);
-  assert.equal(statements.length, 0);
+  assert.equal(statements.length, 4);
+  assert.deepEqual(statements.map(({sql,values}) => {
+    assert.match(sql,/^INSERT INTO audit_logs/);
+    assert.equal(values[0],7); assert.equal(values.at(-1),10);
+    return JSON.parse(values[3]).status;
+  }), ["denied","denied","failed","failed"]);
+  statements.length = 0;
 });
 
 test("preview is read-only; confirmation delegates to the existing transactional and audited customer import", async () => {
@@ -79,8 +85,10 @@ test("preview is read-only; confirmation delegates to the existing transactional
   assert.match(response.headers.get("cache-control"), /no-store/);
   const preview = await response.json();
   assert.ok(preview.reviewToken);
-  assert.equal(statements.length, 1);
+  assert.equal(statements.length, 2);
   assert.match(statements[0].sql, /^SELECT/);
+  assert.equal(statements[1].values[1],"ai_import_preview");
+  assert.deepEqual(JSON.parse(statements[1].values[3]), {status:"completed",rowCount:1,errorCount:0});
   const headers = { "x-import-mapping": preview.mapping.join(","), "x-import-review": preview.reviewToken };
   assert.equal((await post("commit", headers, contents + "0")).status, 422);
   assert.equal(statements.some(entry => entry.sql === "BEGIN"), false);
@@ -89,10 +97,16 @@ test("preview is read-only; confirmation delegates to the existing transactional
   assert.equal(committed.status, 201);
   const receipt = await committed.json();
   assert.deepEqual(receipt, { importId: "CIMP-test", importedCount: 1, firstCode: "KH-10001", lastCode: "KH-10001", needsUpdate: 1 });
-  assert.deepEqual(accesses, [[7, "customers.write"], [7, "customers.write"]]);
+  assert.deepEqual(accesses, [[7, "company.read"], [7, "customers.write"], [7, "customers.write"]]);
   assert.equal(statements.filter(entry => entry.sql === "COMMIT").length, 1);
   assert.ok(statements.some(entry => entry.sql.includes("pg_advisory_xact_lock")));
-  assert.ok(statements.some(entry => entry.sql.includes("INSERT INTO audit_logs") && entry.values.includes("bulk_import")));
+  const audits = statements.filter(entry => entry.sql.includes("INSERT INTO audit_logs"));
+  assert.equal(audits.length, 4);
+  assert.equal(audits[1].values[1], "ai_import_commit");
+  assert.equal(JSON.parse(audits[1].values[3]).status, "failed");
+  assert.equal(audits[3].values[3],"bulk_import");
+  for (const entry of audits.slice(2)) assert.equal(JSON.parse(entry.values.at(-1)).source,"ai_assistant");
+  assert.doesNotMatch(JSON.stringify(audits), /0000000000000051|测试客户甲|test-only/);
   assert.match(statements.find(entry => entry.sql.includes("INSERT INTO customer_tax_profiles")).values.at(-1), /^v1:/);
   assert.doesNotMatch(JSON.stringify(statements), /0000000000000051/);
 });

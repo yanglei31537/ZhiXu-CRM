@@ -1,5 +1,6 @@
 import type { PostgresDatabase } from "../db/postgres-compat";
 import { AuthError } from "./auth";
+import { aiAuditReference } from "./audit-log";
 import { aiCapability, isAiWriteCapability, parseAiDraftFields, type AiIntent } from "./ai-assistant-registry";
 import type { AiBusinessDraft, AiResult } from "./ai-assistant-types";
 import type { AiScope } from "./ai-assistant-service";
@@ -83,47 +84,58 @@ export async function mutateAiBusinessDraft(db: PostgresDatabase, scope: AiScope
       const actorRow = await tx.prepare("SELECT id,display_name FROM users WHERE id=? AND status='active'").bind(scope.userId).first<{ id: number; display_name: string }>();
       if (!actorRow) throw new AuthError("账号已停用", 403, "inactive_user");
       const actor = { id: actorRow.id, displayName: actorRow.display_name };
-      const fields = current.fields, requestId = `ai-${taskId}`;
-      let receipt: string;
-      if (current.kind === "customers.create") {
-        const email = fields.email?.trim() ?? "";
-        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AuthError("邮箱格式不正确", 400, "invalid_email");
-        if (email && !fields.contactName) throw new AuthError("保存邮箱需要填写联系人姓名", 400, "contact_name_required");
-        const response = await createCustomerRecord(tx, actor, { companyId: scope.companyId, name: fields.name, contactName: fields.contactName, contactPhone: fields.contactPhone, taxNumber: fields.taxNumber });
-        const value = await response.json();
-        if (!response.ok) throw new AuthError(value.error, response.status, "ai_customer_invalid");
-        if (fields.contactName) await mutateCrm(tx, scope.companyId, { ...actor, canCorrect: false, canReadOrders: false }, { companyId: scope.companyId, entity: "contact", action: "create", requestId, customerId: value.customer.id, name: fields.contactName, phone: fields.contactPhone ?? "", email });
-        receipt = `客户 ${value.customer.code} · ${value.customer.name} 已创建${fields.contactName ? "，联系人已保存" : ""}${value.customer.status === "needs_update" ? "（税号待补充）" : ""}`;
-      } else if (current.kind === "crm.followup") {
-        receipt = await postFollowup(tx, scope.companyId, actor, current, requestId);
-      } else if (current.kind === "quotations.create") {
-        if (!current.customerId) throw new AuthError("请选择报价客户", 400, "customer_required");
-        const lines = [];
-        for (const line of current.lines ?? []) {
-          const product = await tx.prepare("SELECT unit FROM products WHERE id=? AND company_id=? AND status='active'").bind(line.id, scope.companyId).first<{ unit: string }>();
-          if (!product) throw new AuthError("报价商品不存在或已停用", 409, "product_invalid");
-          if (!line.unitPrice?.trim()) throw new AuthError("请补充每行报价单价", 400, "price_required");
-          lines.push({ productId: line.id, unit: product.unit, quantity: line.quantity, unitPrice: line.unitPrice });
-        }
-        if (!fields.businessDate || !fields.validUntil || !fields.taxRate) throw new AuthError("请补齐报价日期、有效期和税率", 400, "quotation_fields_required");
-        const value = await mutateQuotation(tx, scope.companyId, { ...actor, canApprove: false }, { companyId: scope.companyId, action: "create", requestId, customerId: current.customerId, quoteDate: fields.businessDate, validUntil: fields.validUntil, taxRate: fields.taxRate, notes: fields.notes ?? "", lines });
-        receipt = `报价草稿已创建（${String((value as Record<string, unknown>).quotation ? ((value as Record<string, unknown>).quotation as Record<string, unknown>).quoteNumber : "请在销售报价查看")}），请在销售报价提交审核`;
-      } else {
-        if (!current.orderId || !current.orderRevision || !current.lines?.length || !fields.businessDate) throw new AuthError("请补齐订单、业务日期和本次数量", 400, "warehouse_fields_required");
-        const ship = current.kind === "warehouse.ship";
-        const value = await mutateWarehouseWorkbench(tx, scope.companyId, actor, { companyId: scope.companyId, action: ship ? "ship" : "receive", requestId, id: current.orderId, revision: current.orderRevision, businessDate: fields.businessDate,
-          ...(ship ? { warehouseId: current.warehouseId } : {}), lines: current.lines.filter(line => line.quantity.trim()).map(line => ({ [ship ? "orderItemId" : "purchaseOrderLineId"]: line.id, quantity: line.quantity, batchNumber: line.batchNumber })) });
-        receipt = `${value.task.orderNumber} ${ship ? "发货出库" : "收货入库"}已登记，库存已更新`;
-      }
+      const { receipt } = await postAiDraft(tx, scope, actor, current, `ai-${taskId}`);
       await authorize(scope, current.kind);
       for (const permission of result.requiredPermissions ?? []) await scope.authorize(permission);
       draft = { ...current, revision: current.revision + 1, status: "posted", receipt };
     }
     await tx.prepare("UPDATE ai_tasks SET result_json=?::jsonb,diagnostic_json=NULL,updated_at=now() WHERE id=?").bind(JSON.stringify({ ...result, draft }), taskId).run();
     await tx.prepare("INSERT INTO audit_logs(company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) SELECT ?,id,display_name,?,'ai_task',?,? FROM users WHERE id=?")
-      .bind(scope.companyId, body.action === "post" ? "ai_confirm" : "ai_draft_save", taskId, JSON.stringify({ kind: draft.kind, revision: draft.revision, status: draft.status }), scope.userId).run();
+      .bind(scope.companyId, body.action === "post" ? "ai_confirm" : "ai_draft_save", taskId, JSON.stringify({ kind: draft.kind, revision: draft.revision, status: draft.status, receipt: aiAuditReference(draft.receipt) }), scope.userId).run();
     const warnings = draft.status === "draft" && draft.kind === "crm.followup" && draft.customerId
       ? await checkFollowup(tx,scope.companyId,scope.userId,draft) : [];
     return { draft, replayed: false, warnings };
   });
+}
+
+/** Both confirmation paths call the same domain services within the caller transaction. */
+export async function postAiDraft(tx: PostgresDatabase, scope: AiScope, actor: {id:number;displayName:string}, current: AiBusinessDraft, requestId: string) {
+  const fields = current.fields;
+  let receipt: string, newCustomerId: number | undefined, reference: string | undefined;
+  if (current.kind === "customers.create") {
+    const email = fields.email?.trim() ?? "";
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AuthError("邮箱格式不正确", 400, "invalid_email");
+    if (email && !fields.contactName) throw new AuthError("保存邮箱需要填写联系人姓名", 400, "contact_name_required");
+    const response = await createCustomerRecord(tx, actor, { companyId: scope.companyId, name: fields.name, contactName: fields.contactName, contactPhone: fields.contactPhone, taxNumber: fields.taxNumber });
+    const value = await response.json();
+    if (!response.ok) throw new AuthError(value.error, response.status, "ai_customer_invalid");
+    newCustomerId = Number(value.customer.id);
+    reference = `客户编码 ${value.customer.code}`;
+    if (fields.contactName) await mutateCrm(tx, scope.companyId, { ...actor, canCorrect: false, canReadOrders: false }, { companyId: scope.companyId, entity: "contact", action: "create", requestId, customerId: value.customer.id, name: fields.contactName, phone: fields.contactPhone ?? "", email });
+    receipt = `客户 ${value.customer.code} · ${value.customer.name} 已创建${fields.contactName ? "，联系人已保存" : ""}${value.customer.status === "needs_update" ? "（税号待补充）" : ""}`;
+  } else if (current.kind === "crm.followup") {
+    reference = `客户编号 ${current.customerId}`;
+    receipt = await postFollowup(tx, scope.companyId, actor, current, requestId);
+  } else if (current.kind === "quotations.create") {
+    if (!current.customerId) throw new AuthError("请选择报价客户", 400, "customer_required");
+    const lines = [];
+    for (const line of current.lines ?? []) {
+      const product = await tx.prepare("SELECT unit FROM products WHERE id=? AND company_id=? AND status='active'").bind(line.id, scope.companyId).first<{ unit: string }>();
+      if (!product) throw new AuthError("报价商品不存在或已停用", 409, "product_invalid");
+      if (!line.unitPrice?.trim()) throw new AuthError("请补充每行报价单价", 400, "price_required");
+      lines.push({ productId: line.id, unit: product.unit, quantity: line.quantity, unitPrice: line.unitPrice });
+    }
+    if (!fields.businessDate || !fields.validUntil || !fields.taxRate) throw new AuthError("请补齐报价日期、有效期和税率", 400, "quotation_fields_required");
+    const value = await mutateQuotation(tx, scope.companyId, { ...actor, canApprove: false }, { companyId: scope.companyId, action: "create", requestId, customerId: current.customerId, quoteDate: fields.businessDate, validUntil: fields.validUntil, taxRate: fields.taxRate, notes: fields.notes ?? "", lines });
+    const number = (value as {quotation?:{quoteNumber?:string}}).quotation?.quoteNumber;
+    if (number) reference = `报价单号 ${number}`;
+    receipt = `报价草稿已创建（${number || "请在销售报价查看"}），请在销售报价提交审核`;
+  } else {
+    if (!current.orderId || !current.orderRevision || !current.lines?.length || !fields.businessDate) throw new AuthError("请补齐订单、业务日期和本次数量", 400, "warehouse_fields_required");
+    const ship = current.kind === "warehouse.ship";
+    const value = await mutateWarehouseWorkbench(tx, scope.companyId, actor, { companyId: scope.companyId, action: ship ? "ship" : "receive", requestId, id: current.orderId, revision: current.orderRevision, businessDate: fields.businessDate,
+      ...(ship ? { warehouseId: current.warehouseId } : {}), lines: current.lines.filter(line => line.quantity.trim()).map(line => ({ [ship ? "orderItemId" : "purchaseOrderLineId"]: line.id, quantity: line.quantity, batchNumber: line.batchNumber })) });
+    receipt = `${value.task.orderNumber} ${ship ? "发货出库" : "收货入库"}已登记，库存已更新`;
+  }
+  return { receipt, newCustomerId, reference };
 }

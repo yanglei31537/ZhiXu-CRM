@@ -10,6 +10,7 @@ import mediaStyles from "./AiMediaChat.module.css";
 import AiCustomerMail from "./AiCustomerMail";
 import AiCustomerImport from "./AiCustomerImport";
 import AiDiagnostics from "./AiDiagnostics";
+import { BatchInput, BatchReview } from "./AiBatch";
 import AiBusinessDraftEditor from "./AiBusinessDraft";
 import type { AiCapabilityId, AiCapabilityInfo, AiConversation, AiTask, AiCard, AiRowRef } from "../../lib/ai-assistant-types";
 import styles from "./AiAssistant.module.css";
@@ -57,9 +58,11 @@ function AssistantWorkspace(props: Props) {
   const composer = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLElement>(null);
   const [selected, setSelected] = useState<{source:AiRowRef;label:string}|null>(null);
+  const [sheet,setSheet]=useState(false);
   const [importing, setImporting] = useState(false);
   const canImport = props.permissions.includes("customers.read") && props.permissions.includes("customers.write");
   const examples = [
+    { label:"文字开单", text:"请为客户【客户编码】今天新建销售订单，商品【商品编码】，数量【数量】，含税单价【单价】元，税率【税率】%。", needs:["orders.read","orders.write","customers.read","products.read"] },
     { label:"客户资料", text:"按状态统计客户数量，再列出最近建档的 5 家待补全客户", needs:["customers.read"] },
     { label:"回访安排", text:"找出累计订单金额最高的客户，查最近 3 次跟进，再起草明天的回访待办", needs:["customers.read","orders.read","crm.read","customers.write"] },
     { label:"逾期账款", text:"按客户汇总已逾期的待收金额，列出欠款最多的前 5 家", needs:["finance.read","orders.read","customers.read"] },
@@ -171,11 +174,11 @@ function AssistantWorkspace(props: Props) {
   }, [open, running, conversationId, sending, loadConversation]);
 
   useEffect(() => {
-    if (!tasks.length && !sending) listEnd.current?.parentElement?.scrollTo({ top: 0 });
+    if (sheet || (!tasks.length && !sending)) listEnd.current?.parentElement?.scrollTo({ top: 0 });
     else listEnd.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [tasks, sending]);
+  }, [tasks, sending, sheet]);
   const busy = loading || sending || running;
-  const locked = loading || sending;
+  const locked = loading || sending || sheet;
   const canFollow = listing?.capabilities.some(c => c.id === "crm.followup");
   const canMail = listing?.capabilities.some(c => c.id === "crm.email");
   const canRank = listing?.capabilities.some(c => c.id === "crm.today");
@@ -225,6 +228,29 @@ function AssistantWorkspace(props: Props) {
     selectedConversation.current = "";
     setImporting(false); setConversationId(""); setTasks([]); setText(""); setCapability(""); setError(""); setRetryPayload(null); setPaperRetry(null);
     try { localStorage.removeItem(storageKey); } catch { /* optional */ }
+  }
+
+  async function previewTable(rows:unknown[],requestId:string) {
+    const signal = lifetime.current?.signal;
+    if (!signal || busy || inFlight.current) throw new Error("当前请求仍在处理中。");
+    inFlight.current=true;
+    setSending(true); setError("");
+    try {
+      const id=conversationId || crypto.randomUUID();
+      if(!conversationId){
+        await assistantFetch("/api/assistant",signal,{action:"create",companyId:props.companyId,conversationId:id});
+        if(signal.aborted)return;
+        setConversationId(id);selectedConversation.current=id;
+        try{localStorage.setItem(storageKey,id);}catch{/* optional */}
+      }
+      const {task}=await assistantFetch<{task:AiTask}>("/api/assistant/batch",signal,
+        {action:"preview",companyId:props.companyId,conversationId:id,requestId,rows});
+      if(signal.aborted)return;
+      if(!task.result?.batch)throw new Error(task.result?.text||"请刷新会话确认预览结果。");
+      setTasks(current=>[...current.filter(t=>t.id!==task.id),task]);
+      setSheet(false);
+      void assistantFetch<Listing>(baseUrl,signal).then(data=>{if(!signal.aborted)setListing(data);}).catch(()=>{});
+    } finally { inFlight.current=false;setSending(false); }
   }
 
   async function send(existing?: MessagePayload, daily = false) {
@@ -288,6 +314,9 @@ function AssistantWorkspace(props: Props) {
   }
   function submit(event: FormEvent) { event.preventDefault(); void send(); }
   const latest = tasks.at(-1);
+  const [expandedFor,setExpandedFor]=useState("");
+  const awaitingReview=latest?.result?.batch && ["ready","partial"].includes(latest.result.batch.status);
+  const compact=awaitingReview && expandedFor!==latest?.id && !error && !selected && !text;
   const pending = latest?.status === "needs_input" ? latest.result?.capability : null;
   const retry = latest?.result?.retryFollowup;
   const candidate = retry ? tasks.find(t=>t.id === retry.id && t.result?.draft?.revision === retry.revision) : latest;
@@ -323,7 +352,7 @@ function AssistantWorkspace(props: Props) {
             }
           }}
           onDrop={event => {
-            if (media || importing || event.defaultPrevented || !event.dataTransfer.files.length) return;
+            if (media || importing || sheet || event.defaultPrevented || !event.dataTransfer.files.length) return;
             event.preventDefault(); openAttachments(Array.from(event.dataTransfer.files));
           }}
           onPaste={event => {
@@ -332,9 +361,9 @@ function AssistantWorkspace(props: Props) {
           }}>
         <div className={styles.history}><select aria-label="历史会话" value={conversationId} disabled={locked} onChange={event => void selectConversation(event.target.value)}><option value="">新会话</option>{listing?.conversations.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}{conversationId && !listing?.conversations.some(item => item.id === conversationId) && <option value={conversationId}>当前会话</option>}</select><button type="button" disabled={locked} onClick={newConversation}><MessageSquarePlus size={16} />新建</button><AiDiagnostics companyId={props.companyId} isSystemAdmin={props.isSystemAdmin === true} /></div>
         <div className={styles.messages} aria-live="polite" aria-busy={busy}>
-          {!tasks.length && !sending && !importing && <div className={styles.welcome}>
-            <h3>把刚谈的事记下来</h3>
-            <p>直接粘贴沟通记录，写清客户、谈了什么和下一步。比如“今天与客户通话，样品还在试用，明天下午提醒我回访”。</p>
+          {!tasks.length && !sending && !importing && !sheet && <div className={styles.welcome}>
+            <h3>今天要办什么？</h3>
+            <p>可以先查数据，再连续办理。试试“找出上月销售额最高的客户，查看最近两次跟进，安排明天电话回访”。多笔录入或修改可直接用下方的表格批量办理。</p>
             {canFollow && <div className={styles.quick}>
               <button type="button" disabled={busy} onClick={()=>{setCapability("crm.followup");composer.current?.focus();}}>记沟通和回访</button>
               {canRank && <button type="button" disabled={busy} onClick={()=>void send(undefined,true)}>今天先联系谁</button>}
@@ -345,15 +374,16 @@ function AssistantWorkspace(props: Props) {
               </button>)}</div>}
             <small>下方也可直接选择业务，手动查询或创建草稿。保存和确认前请核对客户、日期与金额。</small>
           </div>}
-          {!importing && tasks.map(task => {
+          {sheet && <BatchInput companyId={props.companyId} permissions={props.permissions} preview={previewTable} close={()=>setSheet(false)}/>}
+          {!importing && !sheet && tasks.map(task => {
             const result = task.result;
             const cards = result?.cards ?? (result?.card ? [result.card] : []);
             return <div key={task.id} className={styles.turn}>
               <div className={styles.user}>{task.input || "开始查询"}</div>
               <div className={styles.answer}>
-                <div className={styles.answerLabel}><Bot size={15} />智序助手<span>{result?.guidance ? "未查业务数据" : cards.length ? "已查业务数据" : result?.mode === "model" ? "AI 识别" : "手动办理"}</span></div>
+                <div className={styles.answerLabel}><Bot size={15} />智序助手<span>{result?.batch ? "按本人权限办理" : result?.guidance ? "未查业务数据" : cards.length ? "已查业务数据" : result?.mode === "model" ? "AI 识别" : "手动办理"}</span></div>
                 {task.status === "running" ? <p><LoaderCircle size={15} className={styles.spinner} />正在处理，关闭面板后可继续查看。</p> : <>
-                  {result?.draft?.status !== "posted" && (!result?.mail || result.mail.status === "draft") && <p>{result?.text}</p>}
+                  {(!result?.batch || result.batch.status==="ready") && result?.draft?.status !== "posted" && (!result?.mail || result.mail.status === "draft") && <p>{result?.text}</p>}
                   {cards.map((card,i) => <Evidence key={i} card={card} step={cards.length > 1 ? i+1 : 0} daily={result?.capability === "crm.today"}
                     onPick={canFollow && !busy && task.status === "completed" ? (index,label)=>{
                       if(protectDraft())return;
@@ -364,9 +394,11 @@ function AssistantWorkspace(props: Props) {
                   {result?.reviewId && <button type="button" className="primary-btn" onClick={() => { props.onOpenReview?.(); if (!props.standalone) setMinimized(true); }}>打开审核中心 · {result.reviewId}</button>}
                   {result?.mail && <AiCustomerMail companyId={props.companyId} taskId={task.id} initial={result.mail}
                     onChanged={mail=>setTasks(current=>current.map(t=>t.id===task.id && t.result ? {...t,result:{...t.result,mail}}:t))} />}
+                  {result?.batch && <BatchReview companyId={props.companyId} taskId={task.id} plan={result.batch} disabled={busy}
+                    change={batch=>setTasks(current=>current.map(t=>t.id===task.id && t.result ? {...t,result:{...t.result,batch}}:t))}/>}
                   {result?.draft && <AiBusinessDraftEditor companyId={props.companyId} taskId={task.id} initial={result.draft}
                     onChanged={draft=>setTasks(current=>current.map(t=>t.id===task.id && t.result ? {...t,result:{...t.result,draft}}:t))} />}
-                  {!result?.draft && !result?.mail && <div className={styles.taskStatus}>{task.status === "completed" ? <CheckCircle2 size={13} /> : <Clock3 size={13} />}
+                  {!result?.batch && !result?.draft && !result?.mail && <div className={styles.taskStatus}>{task.status === "completed" ? <CheckCircle2 size={13} /> : <Clock3 size={13} />}
                     {({ completed: "处理完成", needs_input: "等待补充", unsupported: "需要更多信息", failed: "未完成" } as Record<string,string>)[task.status]}</div>}
                 </>}
               </div>
@@ -376,7 +408,11 @@ function AssistantWorkspace(props: Props) {
           {sending && <div className={styles.working}><LoaderCircle size={15} className={styles.spinner} />正在理解需求、核对业务资料…</div>}
           <div ref={listEnd} />
         </div>
-        <div className={styles.composer} hidden={importing}>
+        {awaitingReview && !sheet && !importing && <div className={styles.history}>
+          <button type="button" onClick={()=>setExpandedFor(compact ? latest?.id ?? "" : "")} disabled={!!text || !!selected || !!error}>{compact?"继续提问":"收起输入区"}</button>
+          <button type="button" disabled={busy} onClick={()=>void selectConversation(conversationId)}>刷新办理进度</button>
+        </div>}
+        <div className={styles.composer} hidden={importing || sheet || !!compact}>
           {error && <div className={styles.error} role="alert">{error}<div>{paperRetry && <button type="button" disabled={busy} onClick={() => void uploadPaper(paperRetry.file, paperRetry)}>核对原文件请求 / 重试</button>}{retryPayload && <button type="button" disabled={busy} onClick={() => void send(retryPayload)}>核对原请求 / 重试</button>}<button type="button" disabled={busy || !conversationId} onClick={() => void selectConversation(conversationId)}>刷新会话</button></div></div>}
           <p className={styles.modelStatus} data-ready={listing?.model.ready}>{listing?.model.message || "正在读取公司 AI 服务配置…"}</p>
           {pending && <p className={styles.pending}>待补充：{listing?.capabilities.find(item => item.id === pending)?.prompt} 可以切换处理方式或新建会话。</p>}
@@ -386,8 +422,9 @@ function AssistantWorkspace(props: Props) {
             <button type="button" className="secondary-btn" title="在自由对话中分析附件，保留当前业务输入" onClick={() => openAttachments([])}>
               <Paperclip size={14}/>添加附件
             </button>
+            <button type="button" className="secondary-btn" disabled={busy || !!selected} onClick={()=>{if(!protectDraft()) setSheet(true);}}>表格批量办理</button>
             {canMail && <button type="button" className="secondary-btn" disabled={busy || !!selected} onClick={()=>{if(protectDraft())return;setCapability("crm.email");setRetryPayload(null);composer.current?.focus();}}>给客户发邮件</button>}{canRank && !!tasks.length && <button type="button" className="secondary-btn" disabled={busy} onClick={()=>void send(undefined,true)}>今天先联系谁</button>}{canImport && <button type="button" className="secondary-btn" disabled={busy} onClick={() => setImporting(true)}>导入客户表 · Excel / CSV</button>}
-          {props.permissions.includes("intake.create") && props.permissions.includes("reviews.read") && <div><input ref={fileInput} type="file" hidden accept={cloud ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadPaper(file); }} /><button type="button" className="secondary-btn" disabled={busy} onClick={() => fileInput.current?.click()}>{cloud ? "纸单图片 · 发至百炼识别" : "上传纸质单据 · 照片 / PDF"}</button></div>}</div><form onSubmit={submit}><label className={styles.mode}>处理方式<select aria-label="处理方式" value={capability} disabled={busy || !!selected} onChange={event => {setCapability(event.target.value as AiCapabilityId | "");setRetryPayload(null);}}><option value="">{pending ? "继续补充" : "自动分步办理"}</option>{listing?.capabilities.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><textarea ref={composer} aria-label="输入业务需求" placeholder={selected ? "不用重写客户名，直接粘贴通话内容和回访要求…" : capability ? listing?.capabilities.find(item => item.id === capability)?.prompt : "描述你的需求，Enter 发送，Shift+Enter 换行"} maxLength={4000} rows={3} value={text} disabled={busy} onChange={event => { setText(event.target.value); setRetryPayload(null); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} /><div className={styles.sendRow}><span>{text.length}/4000 · 业务权限随账号校验</span><button type="submit" disabled={busy || (!text.trim() && !capability) || !listing}>{sending ? <LoaderCircle size={16} className={styles.spinner} /> : <Send size={16} />}发送</button></div></form>
+          {props.permissions.includes("intake.create") && props.permissions.includes("reviews.read") && <div><input ref={fileInput} type="file" hidden accept={cloud ? "image/jpeg,image/png,image/webp" : "image/jpeg,image/png,image/webp,application/pdf"} onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void uploadPaper(file); }} /><button type="button" className="secondary-btn" disabled={busy} onClick={() => fileInput.current?.click()}>{cloud ? "纸单图片 · 发至百炼识别" : "上传纸质单据 · 照片 / PDF"}</button></div>}</div><form onSubmit={submit}><label className={styles.mode}>处理方式<select aria-label="处理方式" value={capability} disabled={busy || !!selected} onChange={event => {setCapability(event.target.value as AiCapabilityId | "");setRetryPayload(null);}}><option value="">{pending ? "继续补充" : "自动分步办理"}</option>{listing?.capabilities.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><textarea ref={composer} aria-label="输入业务需求" placeholder={selected ? "不用重写客户名，直接粘贴通话内容和回访要求…" : capability ? listing?.capabilities.find(item => item.id === capability)?.prompt : "描述你的需求，Enter 发送，Shift+Enter 换行"} maxLength={2000} rows={3} value={text} disabled={busy} onChange={event => { setText(event.target.value); setRetryPayload(null); }} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} /><div className={styles.sendRow}><span>{text.length}/2000 · 业务权限随账号校验</span><button type="submit" disabled={busy || (!text.trim() && !capability) || !listing}>{sending ? <LoaderCircle size={16} className={styles.spinner} /> : <Send size={16} />}发送</button></div></form>
         </div>
         </div>
     </AssistantWindowFrame>}

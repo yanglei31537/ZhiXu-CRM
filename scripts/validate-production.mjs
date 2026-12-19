@@ -165,8 +165,8 @@ try {
   const unusedFinished = await product("仅BOM引用的成品"), unusedRaw = await product("仅BOM引用的原料"), unreferenced = await product("无任何引用商品");
   const bomOnly = (await call(bomInput(unusedFinished, [{ productId: unusedRaw, quantity: "1" }]))).bom;
   await call({ action: "archive_bom", id: bomOnly.id, revision: bomOnly.revision, reason: "验证归档BOM也保护单位" });
-  const productRoute = await readFile(new URL("../app/api/products/route.ts", import.meta.url), "utf8");
-  const unitGuardSql = productRoute.match(/const referenced = await transaction\.prepare\(`(SELECT 1 AS used WHERE[\s\S]*?)`\)/)?.[1];
+  const productMutations = await readFile(new URL("../lib/product-mutations.ts", import.meta.url), "utf8");
+  const unitGuardSql = productMutations.match(/const referenced = await transaction\.prepare\(`(SELECT 1 AS used WHERE[\s\S]*?)`\)/)?.[1];
   assert.ok(unitGuardSql, "unit protection query must remain discoverable");
   const unitUsed = (id, company = companyId) => db.prepare(unitGuardSql).bind(...Array.from({ length: (unitGuardSql.match(/\?/g) ?? []).length }, (_, i) => i % 2 ? company : id)).first();
   assert.ok(await unitUsed(unusedFinished)); assert.ok(await unitUsed(unusedRaw));

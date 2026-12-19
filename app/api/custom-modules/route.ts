@@ -1,26 +1,18 @@
 import { ensureDatabase, jsonError } from "../../../db/runtime";
-import type { PostgresDatabase } from "../../../db/postgres-compat";
 import { AuthError, requireCompanyPermission, requireMutationOrigin } from "../../../lib/auth";
-import { businessToday } from "../../../lib/business-date";
+import { addModuleEntry, auditCustomModule as audit, moduleDefinitionOf as definitionOf } from "../../../lib/custom-module-entry";
 import { readBoundedJsonRequest } from "../../../lib/bounded-json-request";
-import { assertOnlyKeys, assertReportableField, jsonRecordForResponse, noStore, plainObject, positiveInteger, protectJsonRecord, requiredText, safeAuditJson } from "../../../lib/enterprise-api-security";
+import { assertOnlyKeys, jsonRecordForResponse, noStore, plainObject, positiveInteger, requiredText } from "../../../lib/enterprise-api-security";
 import { accessibleModules, readModuleSummary } from "../../../lib/custom-module-access";
 import { settlementPaidSql } from "../../../lib/settlement-return-service";
 import { createModuleBill } from "../../../lib/custom-module-bills";
-import { calculateModuleAmount, moduleDate, parseModuleDefinition, parseModuleValues, type ModuleDefinition } from "../../../lib/custom-modules";
+import { calculateModuleAmount, moduleDate, parseModuleValues, type ModuleDefinition } from "../../../lib/custom-modules";
 
 function fail(message:string, status=400):never { throw new AuthError(message,status,"module_action"); }
 function failure(error:unknown) {
   if (error instanceof RangeError) return noStore(Response.json({error:error.message},{status:400}));
   if ((error as {code?:string})?.code === "23505") return noStore(Response.json({error:"功能名称或记录重复，请刷新后核对。"},{status:409}));
   return jsonError(error);
-}
-function definitionOf(input:unknown) {
-  const def = parseModuleDefinition(input);
-  for (const field of def.fields) {
-    if (field.key === def.calculation?.left || field.key === def.calculation?.right) assertReportableField(field.key,field.label);
-  }
-  return def;
 }
 
 export async function GET(request:Request) {
@@ -64,12 +56,6 @@ export async function GET(request:Request) {
   } catch (error) { return failure(error); }
 }
 
-type Actor = { id:number; displayName:string };
-async function audit(db:PostgresDatabase, companyId:number, user:Actor, action:string, type:string,id:number, detail:Record<string,unknown>) {
-  await db.prepare(`INSERT INTO audit_logs(company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json)
-    VALUES (?,?,?,?,?,?,?)`).bind(companyId,user.id,user.displayName,action,type,String(id),safeAuditJson(detail)).run();
-}
-
 const allowed: Record<string,string[]> = {
   create:["definition"], update:["moduleId","revision","definition"], archive:["moduleId","revision"], restore:["moduleId","revision"],
   add:["moduleId","revision","values","partyName","businessDate","dueDate","requestId"],
@@ -109,31 +95,7 @@ export async function POST(request:Request) {
         return {id};
       }
       if (action==="approve" ? !item.canApprove : !item.canWrite) fail("无权执行本次操作",403);
-      if (action==="add") {
-        const def = definitionOf(item);
-        const requestId = requiredText(payload.requestId,"请求编号",36);
-        if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(requestId)) fail("提交编号无效");
-        const values = parseModuleValues(def,payload.values);
-        const amount = calculateModuleAmount(def,values);
-        const date = moduleDate(payload.businessDate);
-        const financial = def.mode==="receivable" || def.mode==="payable";
-        const party = financial ? requiredText(payload.partyName,"往来方",100) : "";
-        const due = financial ? moduleDate(payload.dueDate) : null;
-        if (date>businessToday() || (due && due<date)) fail("业务日期不能晚于今天，到期日不能早于业务日期。");
-        const row = await db.prepare(`INSERT INTO custom_module_records
-          (company_id,module_id,revision,definition,values_json,request_id,mode,business_date,due_date,party_name,amount,status,created_by_user_id)
-          VALUES (?,?,?,?::jsonb,?::jsonb,?,?,?,?,?,?,?,?) ON CONFLICT(company_id,module_id,request_id) DO NOTHING RETURNING id`)
-          .bind(companyId,id,item.revision,JSON.stringify(def),await protectJsonRecord(values),requestId,def.mode,date,due,party,amount,financial?"pending":"recorded",user.id).first<{id:number}>();
-        if (!row) {
-          const prior = await db.prepare(`SELECT id,values_json FROM custom_module_records WHERE company_id=? AND module_id=? AND request_id=?
-            AND revision=? AND business_date=? AND coalesce(due_date::text,'')=? AND party_name=? AND created_by_user_id=?`)
-            .bind(companyId,id,requestId,item.revision,date,due||"",party,user.id).first<{id:number;values_json:unknown}>();
-          if (!prior || JSON.stringify(parseModuleValues(def,await jsonRecordForResponse(prior.values_json)))!==JSON.stringify(values)) fail("该提交编号已使用，请核对已保存记录。",409);
-          return {id:prior.id,repeated:true};
-        }
-        await audit(db,companyId,user,"create","custom_module_record",row.id,{moduleId:id,revision:item.revision,mode:def.mode});
-        return row;
-      }
+      if (action==="add") return addModuleEntry(db,companyId,user,item,payload);
       const recordId = positiveInteger(payload.recordId,"记录");
       const row = await db.prepare(`SELECT status,definition,values_json,business_date,due_date,party_name,mode,amount::text AS amount
         FROM custom_module_records WHERE company_id=? AND module_id=? AND id=? FOR UPDATE`).bind(companyId,id,recordId)

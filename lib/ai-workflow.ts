@@ -4,6 +4,8 @@ import { analyticsPermissions, runAnalytics } from "./ai-analytics";
 import { aiCapability, isAiWriteCapability, parseAiIntent, type AiIntent } from "./ai-assistant-registry";
 import type { AiCard, AiResult } from "./ai-assistant-types";
 import { matchQuoteProducts } from "./ai-quote-match";
+import { prepareAiBatch } from "./ai-batch";
+import { queryModuleSummary } from "./ai-module-tools";
 import { businessToday } from "./business-date";
 import { prepareAiBusinessDraft } from "./ai-business-service";
 import type { AiScope } from "./ai-assistant-service";
@@ -49,7 +51,7 @@ function compare(cards: AiCard[], specs: Row[]) {
 
 function resolveValue(value: unknown, cards: AiCard[], previous?: AiCard) {
   if (typeof value !== "string" || !value.startsWith("$")) return value;
-  const match = /^\$(last|[1-4])(?:\.([1-9]|1\d|20))?\.(customerCode|customer|productCode|product|number|code|name|orderNumber)$/.exec(value);
+  const match = /^\$(last|[1-8])(?:\.([1-9]|1\d|20))?\.(customerCode|customer|productCode|product|number|code|name|orderNumber)$/.exec(value);
   if (!match) throw new PlanError("引用格式应为 $1.customerCode 或 $last.2.customerCode");
   const card = match[1] === "last" ? previous : cards[Number(match[1])-1];
   if (!card || !card.rows.length) throw new MissingReference("没有可引用的记录，请提供客户或商品编码。");
@@ -86,7 +88,7 @@ export async function prepareMatchedDraft(db: PostgresDatabase, scope: AiScope, 
 }
 
 /** Model describes a bounded composition. Results and reference values stay in the trusted executor. */
-export async function executeAiWorkflow(db: PostgresDatabase, scope: AiScope, raw: unknown, previous?: AiResult | null): Promise<AiResult> {
+export async function executeAiWorkflow(db: PostgresDatabase, scope: AiScope, raw: unknown, previous?: AiResult | null, original = "", sheet = false): Promise<AiResult> {
   if (!object(raw)) throw new PlanError("需要一个对象");
   const keys = Object.keys(raw);
   if (keys.length === 1 && raw.importCustomers === true) {
@@ -101,10 +103,13 @@ export async function executeAiWorkflow(db: PostgresDatabase, scope: AiScope, ra
         text: (key === "advice" ? "一般建议（未查账、未办理）\n" : "需要你补充信息（未办理）\n") + value.trim() };
     }
   }
-  if (keys.some(key => !["steps","action"].includes(key)) || !Array.isArray(raw.steps) ||
-      raw.steps.length > 4 || (!raw.steps.length && !raw.action) || !raw.steps.every(object)) throw new PlanError("请用1到4步查询，可附1项办理");
+  if (keys.some(key => !["steps","action","actions"].includes(key)) || !Array.isArray(raw.steps) ||
+      raw.steps.length > 8 || (!raw.steps.length && !raw.action && !raw.actions) ||
+      (raw.actions !== undefined && raw.action !== undefined) || !raw.steps.every(object))
+    throw new PlanError("最多八步查询，可附一份草稿或一组连续办理任务");
   const specs = raw.steps as Row[];
   const cards: AiCard[] = [];
+  const refs: NonNullable<AiResult["moduleRefs"]> = [];
   const permissions = new Set<CompanyPermission>();
   const requireAll = async (list: readonly CompanyPermission[]) => {
     for (const p of list) {
@@ -113,18 +118,26 @@ export async function executeAiWorkflow(db: PostgresDatabase, scope: AiScope, ra
       permissions.add(p);
     }
   };
-  const result = (): AiResult => ({ ...common, status:"completed", cards, requiredPermissions:[...permissions],
+  const result = (): AiResult => ({ ...common, status:"completed", cards, requiredPermissions:[...permissions], ...(refs.length ? {moduleRefs:refs} : {}),
     text: [...cards.map((c,i) => (cards.length > 1 ? (i+1) + ". " : "") + summarize(c)),compare(cards,specs)].filter(Boolean).join("\n") });
   try {
     const previousCard = previous?.cards?.at(-1) ?? previous?.card;
     const value = async (v: unknown) => {
       if (typeof v === "string" && v.startsWith("$last.")) {
         if (!previous || !canReadAiResult(previous,scope.permissions)) throw new MissingReference("请重新查询要引用的资料。");
+        if (previous.moduleRefs) refs.push(...previous.moduleRefs);
         await requireAll([...(previous.requiredPermissions ?? []), ...(aiCapability(previous.capability)?.permissions ?? [])]);
       }
       return resolveValue(v,cards,previousCard);
     };
     for (const spec of specs) {
+      if (spec.dataset === "modules") {
+        const {card,required} = await queryModuleSummary(db,scope,spec);
+        await requireAll(required);
+        if (card.moduleRef) refs.push(card.moduleRef);
+        cards.push(card);
+        continue;
+      }
       const normalized = { ...spec };
       if (Array.isArray(spec.filters)) {
         if (spec.filters.length > 8) throw new PlanError("最多8个筛选条件");
@@ -139,6 +152,38 @@ export async function executeAiWorkflow(db: PostgresDatabase, scope: AiScope, ra
       catch (error) { throw new PlanError(error instanceof Error ? error.message : "查询规格有误"); }
       await requireAll(required);
       cards.push(await runAnalytics(db,scope.companyId,normalized));
+    }
+    if (raw.actions !== undefined) {
+      if (!Array.isArray(raw.actions) || raw.actions.length > (sheet ? 200 : 30)) throw new PlanError("连续办理数量超限，请分次提交。");
+      const actions = [];
+      for (const row of raw.actions) {
+        if (!object(row)) throw new PlanError("请按顺序提供每项的业务类型和字段。");
+        if (Object.hasOwn(row,"each")) {
+          if (sheet || row.capability !== "crm.followup" || !object(row.fields) || row.fields.activityKind !== "task" ||
+              !Number.isSafeInteger(row.each) || Object.keys(row).some(k=>!["capability","each","fields"].includes(k)))
+            throw new PlanError("逐行办理只支持为本次查询的客户创建待办。");
+          const card=cards[Number(row.each)-1];
+          if (!card?.rows.length || !card.columns.some(c=>c.key==="customerCode"))
+            throw new MissingReference("请先查询包含客户编码的名单。");
+          if (card.truncated) throw new MissingReference("名单未完整显示，请缩小范围或通过表格导入。");
+          const targets = new Set(card.rows.map(r=>r.customerCode));
+          if ([...targets].some(code=>!code || code.startsWith("$"))) throw new MissingReference("部分客户缺少可核实的编码。");
+          for(const query of targets) actions.push({capability:row.capability,query,fields:row.fields});
+          continue;
+        }
+        const action = {...row};
+        if (!sheet && typeof action.query === "string" && !action.query.startsWith("$new.")) action.query = await value(action.query);
+        if (!sheet && action.code !== undefined) action.code = await value(action.code);
+        actions.push(action);
+      }
+      if (raw.actions.some(row=>object(row) && "each" in row) && actions.some(a=>typeof a.query==="string" && a.query.startsWith("$new.")))
+        throw new PlanError("逐行回访与新客户关联办理请分开提交。");
+      const prepared = await prepareAiBatch(db,scope,actions,intent=>prepareMatchedDraft(db,scope,intent,true),original,sheet);
+      await requireAll(prepared.requiredPermissions ?? []);
+      refs.push(...(prepared.moduleRefs ?? []));
+      const summary = result();
+      return {...summary,moduleRefs:[...new Map(refs.map(ref=>[ref.moduleId+":"+ref.revision,ref])).values()],sealedBatch:prepared.sealedBatch,text:[summary.text,
+        "共 "+actions.length+" 项，请核对以下办理清单。以每项回执为准。"].filter(Boolean).join("\n")};
     }
     if (raw.action !== undefined) {
       if (!object(raw.action)) throw new PlanError("办理字段格式不正确");

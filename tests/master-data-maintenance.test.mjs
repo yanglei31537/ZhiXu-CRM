@@ -36,18 +36,23 @@ async function harness(path, existing, decide = () => undefined, extraSecurity =
     } }),
   };
   const source = await readFile(new URL(`../${path}`, import.meta.url), "utf8");
-  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-  const exports = {};
-  vm.runInNewContext(compiled, {
-    exports, Response, Request, URL, Buffer, console,
-    require: name => {
+  const productSource = path === products ? await readFile(new URL("../lib/product-mutations.ts", import.meta.url), "utf8") : null;
+  const productCodeSource = productSource ? await readFile(new URL("../lib/product-code.ts", import.meta.url), "utf8") : null;
+  function loadModule(code) {
+    const compiled = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+    const exports = {};
+    vm.runInNewContext(compiled, { exports, Response, Request, URL, Buffer, console, require: name => {
+      if (name === "../../../lib/product-mutations" && productSource) return loadModule(productSource);
+      if (name === "./product-code" && productCodeSource) return loadModule(productCodeSource);
       if (name.endsWith("db/runtime")) return { ensureDatabase: async () => db, jsonError: error => Response.json({ error: error.message }, { status: error.status ?? 500 }), maskPhone: value => value ? "masked" : "" };
-      if (name.endsWith("lib/auth")) return { AuthError, requireMutationOrigin: () => {}, requireCompanyPermission: async (_request, companyId, permission) => { assert.equal(companyId, 7); permissions.push(permission); return { user: { id: 9, displayName: "tester" } }; } };
-      if (name.endsWith("lib/secrets")) return { encryptSecret: async value => `encrypted:${value}`, bankAccountForResponse: async () => "masked" };
+      if (name.endsWith("lib/auth") || name === "./auth") return { AuthError, requireMutationOrigin: () => {}, requireCompanyPermission: async (_request, companyId, permission) => { assert.equal(companyId, 7); permissions.push(permission); return { user: { id: 9, displayName: "tester" } }; } };
+      if (name.endsWith("lib/secrets") || name === "./secrets") return { encryptSecret: async value => `encrypted:${value}`, bankAccountForResponse: async () => "masked" };
       if (name.endsWith("enterprise-api-security")) return { ...security, ...extraSecurity };
       throw new Error(`unexpected import ${name}`);
-    },
-  });
+    } });
+    return exports;
+  }
+  const exports = loadModule(source);
   const patch = body => exports.PATCH(new Request("http://localhost/api", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ companyId: 7, revision: 3, ...body }) }), { params: Promise.resolve({ id: "12" }) });
   return { patch, calls, permissions };
 }

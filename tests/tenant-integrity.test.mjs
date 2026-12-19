@@ -57,10 +57,11 @@ test("customer creation and review approval serialize concurrent company writes"
 });
 
 test("customer and order mutation queries retain the authorized company scope", async () => {
-  const [customers, customerItem, orders, orderItem, reviewItem] = await Promise.all([
+  const [customers, customerItem, orderRoute, orders, orderItem, reviewItem] = await Promise.all([
     source("lib/customer-create-service.ts"),
     source("app/api/customers/[id]/route.ts"),
     source("app/api/orders/route.ts"),
+    source("lib/order-create.ts"),
     source("app/api/orders/[id]/route.ts"),
     source("app/api/reviews/[id]/route.ts"),
   ]);
@@ -68,7 +69,9 @@ test("customer and order mutation queries retain the authorized company scope", 
   assert.match(customers, /WHERE company_id=\? AND \(name=\? OR tax_number=\?\)/);
   assert.match(customerItem, /WHERE company_id=\? AND id<>\? AND \(name=\? OR tax_number=\?\)/);
   assert.match(customerItem, /WHERE id=\? AND company_id=\?/);
-  assert.match(orders, /db\.transaction\(async transaction/);
+  assert.match(orderRoute, /requireCompanyPermission\(request, companyId, "orders\.write"\)/);
+  assert.match(orderRoute, /db\.transaction\(async transaction => commitPreparedSalesOrder\(transaction, order\)/);
+  assert.match(orders, /m\.company_id=\? AND m\.user_id=\? AND m\.status='active'[\s\S]*FOR SHARE OF m,u,c/);
   assert.match(orders, /WHERE company_id=\? AND customer_id=\? AND customer_order_number=\?/);
   assert.match(orders, /transaction\.prepare\("INSERT INTO audit_logs/);
   assert.match(orderItem, /WHERE id=\? AND company_id=\?/);
@@ -103,7 +106,7 @@ test("tenant ownership is enforced by composite database foreign keys", async ()
 
 test("customer archival serializes with order creation", async () => {
   const [orders, reviewApproval, customerItem] = await Promise.all([
-    source("app/api/orders/route.ts"),
+    source("lib/order-create.ts"),
     source("app/api/reviews/[id]/approve/route.ts"),
     source("app/api/customers/[id]/route.ts"),
   ]);

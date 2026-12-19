@@ -6,6 +6,7 @@ import vm from "node:vm";
 import ts from "typescript";
 const { PostgresDatabase } = await import("../db/postgres-compat.ts");
 const security = await import("../lib/enterprise-api-security.ts");
+const mutations = await import("../lib/product-mutations.ts");
 const source = await readFile(new URL("../app/api/products/route.ts", import.meta.url), "utf8");
 const script = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 const terms = String.raw`ERP_10%\A`;
@@ -36,6 +37,7 @@ async function request(params, permissions = ["products.read"], found = false) {
       return { permissions };
     } };
     if (name.endsWith("/lib/enterprise-api-security")) return security;
+    if (name.endsWith("/lib/product-mutations")) return mutations;
     if (name.endsWith("/lib/secrets")) return {};
     throw Error("Unexpected import: " + name);
   } });

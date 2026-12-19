@@ -1,7 +1,30 @@
 type AuditDatabaseRow = Record<string, unknown>;
 
 const ACTION_LABELS: Record<string, string> = {
-  ai_query: "AI 业务查询",
+  ai_query: "处理业务请求",
+  ai_query_request: "提交业务请求",
+  ai_chat: "自由问答",
+  ai_file_chat: "文件问答",
+  ai_confirm: "确认办理",
+  ai_draft_save: "保存业务草稿",
+  ai_business_options: "查询草稿选项",
+  ai_mail_options: "查询邮件选项",
+  ai_mail_save: "保存邮件草稿",
+  ai_mail_send: "请求发送客户邮件",
+  ai_customer_email_draft: "保存邮件草稿",
+  ai_customer_email_sending: "提交客户邮件发送请求",
+  ai_customer_email_sent: "发送客户邮件，邮件服务器已接受",
+  ai_customer_email_failed: "发送客户邮件失败",
+  ai_customer_email_unknown: "客户邮件发送结果待核实",
+  ai_import_preview: "预检客户导入",
+  ai_import_commit: "确认导入客户",
+  ai_paper: "识别纸质单据",
+  ai_batch_read: "读取批量表格",
+  ai_batch_preview: "检查批量任务",
+  ai_batch_item: "执行批量任务",
+  ai_batch_done: "完成批量任务",
+  ai_batch_failed: "批量任务失败",
+  ai_batch_cancel: "取消批量任务",
   approve: "审核通过",
   post: "审核并过账",
   reverse: "冲销",
@@ -182,7 +205,7 @@ const SAFE_DETAIL_FIELDS: Record<string, ReadonlyArray<[string, string]>> = {
   settlement_payment: [["billId", "账单编号"], ["businessDate", "业务日期"], ["reversalOfId", "原流水"]],
   settlement_return_credit: [["returnId", "退货单编号"], ["kind", "类型"], ["businessDate", "业务日期"]],
   inventory_return: [["returnNumber", "退货单号"], ["sourceNumber", "原单号"], ["businessDate", "业务日期"]],
-  sales_quotation: [["quotationNumber", "报价单号"], ["convertedOrderId", "销售订单编号"]],
+  sales_quotation: [["quoteNumber", "报价单号"], ["quotationNumber", "报价单号"], ["convertedOrderId", "销售订单编号"]],
   order_item: [["orderNumber", "订单号"], ["productCode", "商品编号"], ["productName", "商品"]],
   report: [["reportType", "报表类型"], ["rowCount", "记录数"]],
   review: [["orderNumber", "订单号"], ["riskCount", "风险项"]],
@@ -202,7 +225,7 @@ export type AuditLogItem = {
   entityType: string;
   entityLabel: string;
   entityId: string;
-  outcome: "success" | "failed";
+  outcome: "success" | "failed" | "pending" | "cancelled";
   summary: string;
   createdAt: string;
 };
@@ -213,11 +236,16 @@ export function presentAuditLog(row: AuditDatabaseRow): AuditLogItem {
   const actor = limitedText(row.actor, 100) || "系统";
   const entityId = limitedText(row.entity_id, 100);
   const detail = parseDetail(row.detail_json);
-  const outcome = auditOutcome(action, detail);
+  const isTask = entityType === "ai_task";
+  const viaAssistant = isTask || detail.source === "ai_assistant";
+  const outcome = auditOutcome(action, detail, isTask);
   const actionLabel = ENTITY_ACTION_LABELS[entityType]?.[action] ?? ACTION_LABELS[action] ?? "执行操作";
   const entityLabel = ENTITY_LABELS[entityType] ?? "业务记录";
-  const detailSummary = summarizeAllowedDetail(entityType, detail);
-  const reference = detailSummary || (entityId ? `编号 ${entityId}` : "");
+  const detailSummary = isTask ? summarizeAiDetail(action, detail) : summarizeAllowedDetail(entityType, detail);
+  const reference = detailSummary || (!isTask && entityId ? `编号 ${entityId}` : "");
+  const description = viaAssistant
+    ? actor + "通过 AI 助手" + actionLabel + (isTask ? "" : entityLabel)
+    : actor + (outcome === "failed" ? "尝试" : "") + actionLabel + entityLabel;
 
   return {
     id: Number(row.id),
@@ -232,18 +260,96 @@ export function presentAuditLog(row: AuditDatabaseRow): AuditLogItem {
     entityLabel,
     entityId,
     outcome,
-    summary: `${actor}${outcome === "failed" ? "尝试" : ""}${actionLabel}${entityLabel}${reference ? `（${reference}）` : ""}`,
+    summary: description + (reference ? "（" + reference + "）" : ""),
     createdAt: String(row.created_at ?? ""),
   };
 }
 
-function auditOutcome(action: string, detail: Record<string, unknown>) {
+function auditOutcome(action: string, detail: Record<string, unknown>, isTask: boolean): AuditLogItem["outcome"] {
   if (detail.success === false || detail.outcome === "failed" || /(?:^|_)(?:failed|failure|error)(?:_|$)/.test(action)) return "failed" as const;
+  if (isTask) {
+    if (detail.denied === true || ["failed", "denied", "unsupported", "rejected", "error"].includes(String(detail.status))) return "failed";
+    if (action === "ai_batch_cancel" || detail.status === "cancelled") return "cancelled";
+    if ((action === "ai_query" && detail.batch === true) || ["needs_input", "sending", "unknown", "running"].includes(String(detail.status)) ||
+        action === "ai_customer_email_sending" || action === "ai_customer_email_unknown") return "pending";
+  }
   return "success" as const;
+}
+
+const AI_KINDS = new Map(Object.entries({
+  "customers.create": "新增客户", "customers.search": "查询客户", "crm.followup": "登记客户跟进",
+  "quotations.create": "创建报价草稿", "orders.search": "查询订单", "orders.create": "新建销售订单", "orders.capture": "识别纸质单据",
+  "warehouse.ship": "发货出库", "warehouse.receive": "收货入库", "inventory.search": "查询库存",
+  "crm.email": "拟写客户邮件", "crm.today": "查看今日工作", "products.create": "新增商品",
+  "products.update": "修改商品", "modules.add": "新增自定义记录",
+}));
+const AI_FIELDS = new Map(Object.entries({
+  code: "编码", name: "名称", specification: "规格", model: "型号", barcode: "条码", unit: "单位",
+  taxRate: "税率", lines: "明细", subject: "主题", businessDate: "业务日期", customer: "客户",
+  contactName: "联系人", contactPhone: "联系电话", taxNumber: "税号", email: "邮箱",
+}));
+
+// A business receipt shown to its owner may include names and free text.
+// Persist and display only identifiers from the known service formats.
+export function aiAuditReference(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  if (/^(?:(?:商品编码|客户编码|报价单号|订单号) [A-Za-z0-9][A-Za-z0-9._/-]{0,99}|(?:模块编号|客户编号) \d{1,16}|跟进编号 #\d{1,16}(?:、#\d{1,16})?)$/.test(value)) return value;
+  const customer = /^客户 (KH-\d+) · /.exec(value);
+  if (customer) return "客户编码 " + customer[1];
+  const quote = /^报价草稿已创建（(QT-[A-Za-z0-9-]+)）/.exec(value);
+  if (quote) return "报价单号 " + quote[1];
+  const order = /^([A-Za-z0-9._/-]{1,64}) (?:发货出库|收货入库)已登记/.exec(value);
+  if (order) return "订单号 " + order[1];
+  if (/^(客户跟进记录|待办) #/.test(value)) {
+    const ids = value.match(/#\d{1,16}(?= 已)/g);
+    if (ids) return "跟进编号 " + ids.slice(0, 2).join("、");
+  }
+}
+
+function summarizeAiDetail(action: string, detail: Record<string, unknown>) {
+  const parts: string[] = [];
+  const kind = AI_KINDS.get(String(detail.kind ?? detail.capability));
+  if (kind) parts.push(kind);
+  if (detail.batch === true) parts.push("批量任务预览，未写入");
+  if (Number.isSafeInteger(detail.batch) && Number(detail.batch) > 0) parts.push("第 " + detail.batch + " 批");
+  if (Number.isSafeInteger(detail.total) && Number(detail.total) > 0) {
+    if (action === "ai_batch_cancel" && Number.isSafeInteger(detail.step)) parts.push("已办理 " + detail.step + "/" + detail.total + " 项，已办理项保留");
+    else if (action !== "ai_batch_done" && Number.isSafeInteger(detail.step) && Number(detail.step) > 0) parts.push("第 " + detail.step + "/" + detail.total + " 项");
+    else parts.push("共 " + detail.total + " 项");
+  }
+  for (const [field, label] of [["revision","版本"], ["toolCount","结果表数"], ["fileCount","附件数"], ["rowCount","文件行数"], ["errorCount","错误数"]]) {
+    if (Number.isSafeInteger(detail[field])) parts.push(label + " " + detail[field]);
+  }
+  if (Array.isArray(detail.changedFields)) {
+    const labels = detail.changedFields.map(key => AI_FIELDS.get(key)).filter(Boolean);
+    if (labels.length) parts.push("涉及字段 " + [...new Set(labels)].join("、"));
+  }
+  const reference = aiAuditReference(detail.receipt);
+  if (reference) parts.push(reference);
+  if (detail.status === "denied" || detail.denied === true || detail.code === "not_authorized") parts.push("身份或权限校验未通过，已拒绝");
+  else if (detail.status === "unsupported") parts.push("暂不支持");
+  else if (detail.status === "needs_input") parts.push("待补充");
+  else if (detail.status === "failed" && !action.endsWith("_failed")) parts.push("执行失败");
+  else if (detail.status === "unknown" && action !== "ai_customer_email_unknown") parts.push("结果待核实");
+  else if (action === "ai_query" && detail.status === "completed" && ["customers.create", "warehouse.ship", "warehouse.receive", "crm.email", "crm.followup", "quotations.create"].includes(String(detail.capability))) parts.push("待确认，未办理");
+  return parts.join("，");
 }
 
 function summarizeAllowedDetail(entityType: string, detail: Record<string, unknown>) {
   const parts: string[] = [];
+  if (entityType === "product" && detail.source === "ai_assistant") {
+    const before = parseDetail(detail.before), after = parseDetail(detail.after);
+    const code = limitedText(detail.code ?? before.code,100);
+    if (code) parts.push("编码 "+code);
+    if (Array.isArray(detail.changedFields)) {
+      for (const key of ["name","model","specification","barcode","unit","tax_rate"]) {
+        if (!detail.changedFields.includes(key) || !Object.hasOwn(after,key)) continue;
+        const label = AI_FIELDS.get(key==="tax_rate"?"taxRate":key);
+        parts.push(label+" "+(limitedText(before[key],64)||"空")+" → "+(limitedText(after[key],64)||"空"));
+      }
+    }
+    return parts.join("，");
+  }
   for (const [key, label] of SAFE_DETAIL_FIELDS[entityType] ?? []) {
     if (!(key in detail) || detail[key] === null || detail[key] === "") continue;
     const value = typeof detail[key] === "boolean" ? (detail[key] ? "是" : "否") : limitedText(detail[key], 80);
@@ -254,6 +360,7 @@ function summarizeAllowedDetail(entityType: string, detail: Record<string, unkno
 }
 
 function parseDetail(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
   if (typeof value !== "string" || !value) return {};
   try {
     const parsed = JSON.parse(value) as unknown;

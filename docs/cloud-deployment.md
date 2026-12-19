@@ -16,7 +16,7 @@
 ```sh
 git clone --depth 1 --branch main https://github.com/yanglei131537-debug/ZhiXu-CRM.git
 cd ZhiXu-CRM
-docker build -t zhixu-crm:1.1.0-local .
+docker build -t zhixu-crm:1.2.0-local .
 docker compose ls -a
 docker volume ls
 ```
@@ -51,7 +51,7 @@ LOCAL_STORAGE_PATH=/app/data/storage
 ```yaml
 services:
   app:
-    image: zhixu-crm:1.1.0-local
+    image: zhixu-crm:1.2.0-local
     restart: unless-stopped
     env_file:
       - ./server.env

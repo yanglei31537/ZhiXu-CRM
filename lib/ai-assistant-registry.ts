@@ -5,6 +5,7 @@ import type { AiCapabilityId, AiCapabilityInfo, AiDraftFields } from "./ai-assis
 export const AI_CAPABILITIES: readonly (AiCapabilityInfo & { permissions: readonly CompanyPermission[] })[] = [
   { id: "crm.email", name: "给客户发邮件", description: "拟写给一位客户的邮件，从联系人中选择收件人，员工确认后由公司共享邮箱发送", prompt: "例如：给星河商贸写封邮件，问这周五是否方便收货。也可留空手动写。", permissions: ["customers.read","crm.read","email.send"] },
   { id: "crm.today", name: "今天先联系谁", description: "先看我的到期回访，再看公司内没有待办、值得联系的客户，列出理由", prompt: "直接发送，按今天的跟进优先级查询。", permissions: ["customers.read", "orders.read", "crm.read"] },
+  { id: "orders.create", name: "文字开销售订单", description: "根据文字为已有客户和商品创建销售订单，核对金额并确认后入账", prompt: "请写明客户、商品、数量、含税单价、税率和订单日期，有客户订单号请一并填写。", permissions: ["orders.read","orders.write","customers.read","products.read"] },
   { id: "orders.capture", name: "纸质订单采集", description: "拍照或上传纸质订单，AI 填写单据并关联审核任务，核对后入库", prompt: "请使用下方“上传纸质单据”选择照片或 PDF。", permissions: ["intake.create", "reviews.read"] },
   { id: "crm.followup", name: "客户跟进", description: "记录沟通结果，可同时安排回访待办，核对后一起保存", prompt: "客户、刚才谈了什么、下次要做什么和日期，可直接粘贴沟通记录。", permissions: ["customers.read", "crm.read", "customers.write"] },
   { id: "quotations.create", name: "销售报价", description: "描述客户、商品、数量和单价，核对后生成正式报价草稿", prompt: "请描述客户、商品、数量、单价、税率和报价有效期。", permissions: ["orders.read", "orders.write", "quotations.read", "customers.read", "products.read"] },

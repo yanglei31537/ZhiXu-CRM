@@ -7,6 +7,7 @@ import { encryptSecret } from "./secrets";
 import { assertOnlyKeys, jsonRecord, plainObject, positiveInteger, protectDefinedCustomValues, protectJsonRecord, requiredText, safeAuditJson } from "./enterprise-api-security";
 import { MIGRATION_COMMIT_ENTITIES, TABLES, add, defaultExternalKey, dependencyMatches, fault, key, mapValues, normalize, prepare, provider, rawValues, resolveMigrationFieldMapping, supported, text, type MasterType, type Prepared, type Row } from "./migration-workspace-model";
 import { migrationConflicts, migrationResultIds } from "./migration-workspace-lookups";
+import { reviewMigrationProductHierarchy } from "./product-hierarchy-review";
 type Db = PostgresDatabase;
 type Actor = { id: number; displayName: string };
 export function validateMigrationProjectId(id: string) { if (!/^[A-Za-z0-9_-]{3,100}$/.test(id)) throw fault("迁移项目编号无效"); }
@@ -42,11 +43,14 @@ async function findLocal(db: Db, companyId: number, entity: MasterType, code: st
 async function linkTarget(db: Db, companyId: number, pr: Row, entity: MasterType, externalKey: string) {
   return db.prepare("SELECT local_entity_id,record_id FROM migration_entity_links WHERE company_id=? AND lower(btrim(source_provider))=? AND entity_type=? AND upper(btrim(external_key))=?").bind(companyId, provider(pr), entity, key(externalKey)).first<Row>();
 }
-async function validate(db: Db, companyId: number, pr: Row, selected: Prepared[], all: Prepared[]) {
+async function validate(db: Db, companyId: number, pr: Row, selected: Prepared[], all: Prepared[], committing = false) {
   selected.forEach(normalize);
+  reviewMigrationProductHierarchy(selected, all);
   const conflicts = await migrationConflicts(db, companyId, pr, selected);
   const dependencyIds = new Map<string, number | null>();
-  const active = all.filter(p => p.row.status !== "committed" && p.decision !== "skip"), byId = new Map(all.map(p => [p.id, p])), edges = new Map<number, number[]>();
+  // Classify against the entire project, but never submit unselected dependencies.
+  const scope = committing ? selected : all;
+  const active = scope.filter(p => p.row.status !== "committed" && p.decision !== "skip"), byId = new Map(scope.map(p => [p.id, p])), edges = new Map<number, number[]>();
   const index = await migrationIndex(active, selected.length);
   for (const p of selected) {
     if (p.decision === "skip" || !supported(p.entity)) continue;
@@ -221,7 +225,7 @@ export async function commitMigrationWorkspace(db: Db, companyId: number, projec
     if (selected.length !== selection.length || selected.some(p => !["ready", "skipped"].includes(String(p.row.status)))) throw fault("只可提交本项目已校验通过或明确跳过的记录", "migration_records_not_ready", 409);
     if ((await migrationResultIds(tx, companyId, selected)).size) throw fault("记录已有入库结果，请刷新；网络重试应复用原请求编号", "migration_record_committed", 409);
     // The atomic batch may depend only on committed masters or on other selected rows.
-    const { ordered, edges } = await validate(tx, companyId, pr, selected, selected), blocked = selected.filter(p => p.issues.some(i => i.severity === "blocking"));
+    const { ordered, edges } = await validate(tx, companyId, pr, selected, all, true), blocked = selected.filter(p => p.issues.some(i => i.severity === "blocking"));
     if (blocked.length) throw fault("入库前重新校验失败，未写入任何业务数据；请重新校验查看问题", "migration_commit_validation_failed", 409, { issues: blocked.flatMap(p => p.issues.map(i => ({ recordId: p.id, ...i }))) });
     const local = new Map<number, number>(); const results: Array<{ recordId: number; action: string; localEntityType: string; localEntityId: string | null }> = [];
     const submitted = new Map(ordered.map(p => [p.id, p]));

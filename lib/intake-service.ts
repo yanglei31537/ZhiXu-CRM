@@ -103,7 +103,7 @@ export async function processIntake(request: Request, onStored?: (db: IntakeData
           row.extraction.taxRate, JSON.stringify(row.extraction), row.extraction.confidence, row.riskCount,
         );
       }),
-      db.prepare("INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)").bind(companyId, auth.user.id, auth.user.displayName, "upload_and_extract", "document", documentId, JSON.stringify({ reviewId, provider, riskCount, rowCount: resolvedRows.length, detailCount: reconciliation.detailCount, reconciliationIssues: reconciliation.issues.length, objectKey })),
+      db.prepare("INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)").bind(companyId, auth.user.id, auth.user.displayName, "upload_and_extract", "document", documentId, JSON.stringify({ reviewId, provider, riskCount, rowCount: resolvedRows.length, detailCount: reconciliation.detailCount, reconciliationIssues: reconciliation.issues.length, ...(onStored ? { source: "ai_assistant" } : { objectKey }) })),
     ];
     await requireCompanyPermission(request, companyId, "intake.create");
     await db.transaction(async tx => {

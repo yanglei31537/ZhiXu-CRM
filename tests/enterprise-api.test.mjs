@@ -36,8 +36,11 @@ test("products and organization APIs are tenant scoped and preserve account boun
   const organization = await source("app/api/organization/route.ts");
   assert.match(products, /requireCompanyPermission\(request, companyId, "products\.read"\)/);
   assert.match(products, /requireCompanyPermission\(request, companyId, "suppliers\.read"\)/);
-  assert.match(products, /protectDefinedCustomValues\(db, companyId, "product"/);
-  assert.match(products, /payload\.primarySupplierId \?\? payload\.supplierId/);
+  const mutations = await source("lib/product-mutations.ts");
+  assert.match(products, /return createProduct\(transaction, payload, companyId, auth\.user\.id, auth\.user\.displayName\)/);
+  assert.match(products, /updateMasterRecord\(transaction,/);
+  assert.match(mutations, /protectDefinedCustomValues\(db, companyId, "product"/);
+  assert.match(mutations, /payload\.primarySupplierId \?\? payload\.supplierId/);
   assert.match(products, /phone: maskPhone/);
   assert.match(organization, /requireCompanyPermission\(request, companyId, "departments\.read"\)/);
   assert.match(organization, /auth\.permissions\.includes\("employees\.read"\)/);

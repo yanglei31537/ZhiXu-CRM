@@ -180,7 +180,7 @@ test("period comparisons preserve cents beyond Number precision, including diffe
 test("tool boundaries reject unknown operations, model IDs, unlisted references and oversized plans", async () => {
   const { run, reads } = scenario();
   for (const plan of [
-    { steps: Array(5).fill({ dataset: "customers" }) },
+    { steps: Array(9).fill({ dataset: "customers" }) },
     { steps: [{ dataset: "customers", sql: "custom" }] },
     { steps: [{ dataset: "customers", companyId: 99 }] },
     { steps: [], action: { ...followUp("MOCK-01"), fields: { customerId: 17 } } },

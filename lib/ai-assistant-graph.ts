@@ -6,6 +6,7 @@ export type AiGraphInput = {
   text: string; module: string; capability: AiCapabilityId | null; pending: AiPending;
   history: { input: string; capability: AiCapabilityId | null; columns?: string[]; rowCount?: number }[];
   correction?: string;
+  modules?: string;
   selectedCustomer?: boolean;
   lastDraft?: { kind: string; hasNext: boolean };
 };
@@ -29,9 +30,36 @@ export function createAiAssistantGraph(deps: AiGraphDependencies) {
   return new StateGraph(GraphState)
     .addNode("understand", async ({ input }) => {
       const direct = input.capability ?? input.pending?.capability;
-      if (direct && direct !== "crm.email" && !isAiWriteCapability(direct)) return { intent: { capability: direct, query: input.text.trim() }, mode: "direct" as const };
+      if (direct === "orders.create") {
+        await deps.authorize(direct);
+        if (!input.text.trim()) return { result: { status:"needs_input" as const, mode:"direct" as const,
+          capability:direct, text:aiCapability(direct)!.prompt } };
+      }
+      if (direct && direct !== "orders.create" && direct !== "crm.email" && !isAiWriteCapability(direct)) return { intent: { capability: direct, query: input.text.trim() }, mode: "direct" as const };
       if (direct && !input.text.trim()) return { intent: { capability: direct, query: "" }, mode: "direct" as const };
       const raw = await deps.understand(input);
+      // Text orders use the same sealed, employee-confirmed plan for one order and a batch.
+      if (deps.workflow && (!direct || direct === "orders.create") && raw && typeof raw === "object") {
+        const value=raw as Record<string,unknown>;
+        let plan: Record<string,unknown>=value;
+        if (value.capability === "orders.create") plan={steps:[],actions:[value]};
+        else if (value.action && typeof value.action==="object" && "capability" in value.action &&
+            value.action.capability==="orders.create" && !("actions" in value)) {
+          const {action,...rest}=value;
+          plan={...rest,actions:[action]};
+        }
+        if (direct==="orders.create") {
+          const valid=Array.isArray(plan.actions) && plan.actions.length>0 &&
+            plan.actions.every(row=>row?.capability==="orders.create") &&
+            (!plan.steps || (Array.isArray(plan.steps) && !plan.steps.length)) &&
+            Object.keys(plan).every(k=>["steps","actions"].includes(k));
+          if (!valid) return { result:{status:"needs_input" as const, mode:"model" as const, capability:direct,
+            text:typeof plan.question==="string" && plan.question.trim() && plan.question.length<=500
+              ? plan.question+"（未开单）" : aiCapability(direct)!.prompt } };
+          return {result:await deps.workflow({steps:[],actions:plan.actions},input),mode:"model" as const};
+        }
+        if (plan!==value) return { result:await deps.workflow(plan,input),mode:"model" as const };
+      }
       if (!direct && deps.workflow && raw && typeof raw === "object" && !("capability" in raw)) {
         return { result: await deps.workflow(raw, input), mode: "model" as const };
       }

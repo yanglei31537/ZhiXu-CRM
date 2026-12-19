@@ -18,12 +18,13 @@ function prepare(input: AuditRange, items: AuditLogItem[], generated: Date) {
   if (!items.length) throw new Error("empty_audit_export");
   const days = new Map<string,Counts>(), months = new Map<string,Counts>();
   const {companyId,dateFrom,dateTo} = input;
-  let failures=0;
+  const counts = { success:0, failed:0, pending:0, cancelled:0 };
+  const labels = { success:"已完成", failed:"未成功", pending:"待处理", cancelled:"已取消" };
   const rows = items.map(item=>{
     const stamp = dateTime.format(new Date(item.createdAt)), day=stamp.slice(0,10);
     if (item.companyId !== companyId || day < dateFrom || day > dateTo) throw new Error("audit_period_mismatch");
     const failed = item.outcome === "failed";
-    if (failed) failures++;
+    counts[item.outcome]++;
     function count(map:Map<string,Counts>, key:string) {
       const counts=map.get(key) ?? {total:0,failed:0};
       counts.total++;
@@ -36,14 +37,15 @@ function prepare(input: AuditRange, items: AuditLogItem[], generated: Date) {
     return {
       stamp, day, id:String(item.id), actor:display(item.actor), employee:String(item.actorUserId ?? "系统"),
       type:display(item.entityLabel), object:display(item.entityId || "—"),
-      outcome:failed ? "未成功":"已完成", summary:display(item.summary)
+      outcome:labels[item.outcome], summary:display(item.summary)
     };
   });
   const company=display(items[0].companyName)+"（编号 "+companyId+"）";
   const period=(dateFrom===dateTo ? dateFrom : dateFrom+" 至 "+dateTo)+"（北京时间）";
   const filter=(input.entityFilter==="all"?"全部对象":display(items[0].entityLabel))+
     (input.query?" · 关键词「"+display(input.query)+"」":"");
-  const totals="共 "+items.length+" 条，已完成 "+(items.length-failures)+" 条，未成功 "+failures+" 条";
+  const totals="共 "+items.length+" 条，已完成 "+counts.success+" 条，未成功 "+counts.failed+" 条"+
+    (counts.pending ? "，待处理 "+counts.pending+" 条":"")+(counts.cancelled ? "，已取消 "+counts.cancelled+" 条":"");
   const meta=filter+" · 生成于 "+dateTime.format(generated);
   return {company,period,meta,totals,rows,days,months};
 }

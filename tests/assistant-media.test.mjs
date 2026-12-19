@@ -2,7 +2,7 @@ import "../scripts/validation-typescript-loader.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import vm from "node:vm";
 import ts from "typescript";
 import sharp from "sharp";
@@ -45,12 +45,18 @@ const reply = (answer = " 合成回答 ") => Response.json({ choices: [{ message
 
 async function fixture(provider = "alibaba_bailian") {
   const h = {
-    reads: [], http: [], checks: [], dbConnections: 0, decrypts: 0,
+    reads: [], http: [], checks: [], audit: [], dbConnections: 0, decrypts: 0,
     user: { id: 7, mustChangePassword: false }, respond: () => reply(),
     config: { id: 2, company_id: 5, provider, protocol: "openai_compatible", model: "vision-demo", name: "助手",
       base_url: "https://assistant.invalid/v1", timeout_seconds: 5, api_key_encrypted: "cipher-fixture" },
   };
   const db = { prepare(sql) {
+    if (sql.startsWith("INSERT INTO audit_logs")) {
+      return { bind: (...args) => ({ run: async () => {
+        if (h.failAudit) throw new Error("audit unavailable");
+        h.audit.push(args);
+      } }) };
+    }
     assert.match(sql, /^\s*SELECT[\s\S]+FROM ai_service_routes/);
     assert.doesNotMatch(sql, /INSERT|UPDATE|DELETE|assistant_tasks|messages/i);
     return { bind(role, company) {
@@ -74,6 +80,9 @@ async function fixture(provider = "alibaba_bailian") {
   assert.equal(available.model, "vision-demo");
   h.reads.length = 0;
   const route = load("app/api/assistant/media/route", {
+    "../../../../lib/ai-audit": load("lib/ai-audit", {
+      "node:crypto": { randomUUID }, "./auth": { AuthError }, "../db/runtime": { ensureDatabase: async () => db },
+    }),
     "../../../../lib/auth": {
       AuthError,
       requireMutationOrigin(req) { if (req.headers.get("origin") !== origin) throw new AuthError("origin", 403); },
@@ -108,6 +117,9 @@ test("chat asks about a re-encoded image using the assistant route without expos
   assert.deepEqual(await h.post({ attachment: png }), { status: 200, data: { answer: "合成回答" } });
   assert.deepEqual(h.checks, [[5, "company.read"], [5, "company.read"]]);
   assert.deepEqual(h.reads, ["assistant"]);
+  assert.equal(h.audit.length, 1);
+  const [company, action, , detail, actor] = h.audit[0];
+  assert.deepEqual([company, actor, action, JSON.parse(detail)], [5,7,"ai_file_chat",{status:"completed",fileCount:1}]);
   assert.equal(h.http.length, 1);
   const { url, init, body } = h.http[0];
   assert.equal(url, "https://assistant.invalid/v1/chat/completions");
@@ -161,7 +173,7 @@ test("document validation bounds bytes, nesting and count, rejects credentials, 
   assert.deepEqual(documents.parseAssistantDocument('{"ok":true}'), { ok: true });
 });
 
-test("rejects malformed inputs and secret-bearing questions before opening the database or making HTTP requests", async () => {
+test("rejects malformed inputs and secret-bearing questions before accessing service settings or making HTTP requests", async () => {
   const h = await fixture();
   for (const [status, patch, headers] of [
     [400, { question: "   " }], [400, { question: "bearer fixture" }], [400, { tools: [] }],
@@ -171,6 +183,8 @@ test("rejects malformed inputs and secret-bearing questions before opening the d
     [413, {}, { "content-length": String(29 * 1024 * 1024) }], [415, {}, { "content-type": "text/plain" }],
   ]) assert.equal((await h.post(patch, headers)).status, status);
   assert.equal(h.dbConnections, 0); assert.equal(h.http.length, 0);
+  assert.equal(h.audit.length, 10);
+  assert.doesNotMatch(JSON.stringify(h.audit), /fixture|bearer|password|base64|问题|请说明/i);
 });
 
 test("cross-origin, company and account changes are denied even if the account changes after decoding", async () => {
@@ -184,6 +198,20 @@ test("cross-origin, company and account changes are denied even if the account c
   h.onCheck = n => ({ id: n === 1 ? 7 : 8 });
   assert.equal((await h.post({ attachment: png })).status, 403);
   assert.equal(h.dbConnections, 0); assert.equal(h.http.length, 0);
+  assert.equal(h.audit.length, 3);
+  for (const [company,,,detail,actor] of h.audit) assert.deepEqual([company,actor,JSON.parse(detail).status],[5,7,"denied"]);
+});
+
+test("chat records a sanitized failure and an audit outage never replays an answer", async () => {
+  const h = await fixture();
+  h.respond = () => new Response("sensitive", {status:500});
+  assert.equal((await h.post()).status, 502);
+  assert.equal(h.audit[0][1],"ai_chat");
+  assert.deepEqual(JSON.parse(h.audit[0][3]),{status:"failed"});
+  h.failAudit = true;
+  h.respond = () => reply();
+  assert.equal((await h.post()).status, 200);
+  assert.equal(h.http.length, 2);
 });
 
 test("stale or disabled assistant services return 409 before decryption and cannot fall back to intake", async () => {

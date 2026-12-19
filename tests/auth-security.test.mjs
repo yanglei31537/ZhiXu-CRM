@@ -79,6 +79,12 @@ test("every private API is authenticated and every mutation checks its origin", 
     [path.join("app", "api", "migrations", "projects", "[id]", "commit", "route.ts"), "commit"],
   ]);
   const migrationGuard = await source("lib/migration-workspace-http.ts");
+  const assistantGuard = await source("lib/ai-audit.ts");
+  assert.match(assistantGuard, /const auth = await requireCompanyPermission\(request, companyId, "company.read"\)/);
+  assert.match(assistantGuard, /const current = await requireCompanyPermission\(request, companyId, permission\)/);
+  assert.match(assistantGuard, /current\.user\.id !== auth\.user\.id/);
+  assert.match(assistantGuard, /auth\.permissions\.some\(grant => !current\.permissions\.includes\(grant\)\)/);
+  assert.match(assistantGuard, /actor_user_id[\s\S]+scope\.companyId[\s\S]+scope\.userId/);
   assert.match(migrationGuard, /requireMutationOrigin\(request\)/);
   assert.match(migrationGuard, /requireCompanyPermission\(request, companyId, action === "commit" \? "migrations.commit" : "migrations.analyze"\)/);
   assert.ok(migrationGuard.indexOf("requireMutationOrigin(request)") < migrationGuard.indexOf("request.text()"));
@@ -136,6 +142,14 @@ test("every private API is authenticated and every mutation checks its origin", 
     const relative = path.relative(root, absolute);
     const content = await readFile(absolute, "utf8");
     let guardedContent = content;
+    if (["", "business", "email", "paper"].some(part => relative === path.join("app","api","assistant",part,"route.ts"))) {
+      assert.match(content, /import \{[^}]*\baiScopeFor\b[^}]*\} from ".+\/lib\/ai-audit"/);
+      for (const handler of content.split("export async function ").slice(1)) {
+        assert.match(handler, /await aiScopeFor\(request,\s*/);
+        if (handler.startsWith("POST")) assert.ok(handler.indexOf("requireMutationOrigin(request)") >= 0 && handler.indexOf("requireMutationOrigin(request)") < handler.indexOf("await aiScopeFor("));
+      }
+      guardedContent += assistantGuard;
+    }
     if (relative === path.join("app", "api", "purchasing", "receipts", "route.ts")) {
       assert.match(content.trim(), /^export \{ purchaseReceiptsGet as GET \} from "\.\.\/\.\.\/\.\.\/\.\.\/lib\/purchase-receipts-http";$/);
       guardedContent += receiptGuard;

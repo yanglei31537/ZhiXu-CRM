@@ -1,5 +1,6 @@
 import { ensureDatabase, jsonError } from "../../../../db/runtime";
 import { AuthError, requireCompanyPermission, requireMutationOrigin } from "../../../../lib/auth";
+import { auditAi } from "../../../../lib/ai-audit";
 import { readBoundedJsonRequest } from "../../../../lib/bounded-json-request";
 import { assertOnlyKeys, noStore, plainObject, positiveInteger, requiredText } from "../../../../lib/enterprise-api-security";
 import { answerMediaQuestion, AssistantServiceChanged } from "../../../../lib/ai-assistant-model";
@@ -24,15 +25,21 @@ function acquire(id: number) {
 
 export async function POST(request: Request) {
   let lock: number | undefined;
+  let actor: { companyId: number; userId: number } | undefined;
+  let fileCount = 0, status: "failed" | "denied" | "completed" = "failed";
   try {
     requireMutationOrigin(request);
     const companyId = positiveInteger(new URL(request.url).searchParams.get("companyId"), "公司");
     const {user} = await requireCompanyPermission(request, companyId, "company.read");
-    if (user.mustChangePassword || request.headers.get("x-zhixu-account") !== String(user.id))
+    actor = { companyId, userId: user.id };
+    if (user.mustChangePassword || request.headers.get("x-zhixu-account") !== String(user.id)) {
+      status = "denied";
       return fail("登录信息已变化，请重新登录。", 403);
+    }
     if (!acquire(user.id)) return fail("请求过于频繁，请稍后再试。", 429);
     lock = user.id;
     const body = plainObject(await readBoundedJsonRequest(request, 28 * 1024 * 1024));
+    fileCount = body.attachment != null ? 1 : Array.isArray(body.attachments) ? body.attachments.length : 0;
     assertOnlyKeys(body, ["question", "target", "attachment", "attachments", "history"]);
     const question = requiredText(body.question, "问题", 4000);
     validateQuestion(question);
@@ -56,10 +63,14 @@ export async function POST(request: Request) {
       }
     }
     const current = await requireCompanyPermission(request, companyId, "company.read");
-    if (current.user.id !== user.id || request.signal.aborted) return fail("当前请求已取消。", 403);
+    if (current.user.id !== user.id || request.signal.aborted) {
+      status = "denied";
+      return fail("当前请求已取消。", 403);
+    }
     const db = await ensureDatabase();
     try {
       const answer = await answerMediaQuestion(db, companyId, { question, target, image, json, documents, history, signal:request.signal });
+      status = "completed";
       return noStore(Response.json({ answer }));
     } catch (error) {
       if (error instanceof AssistantServiceChanged) return fail(error.message, 409);
@@ -69,9 +80,13 @@ export async function POST(request: Request) {
   } catch (error) {
     if (error instanceof ImageInputError) return fail(error.message, error.status);
     if (error instanceof DocumentInputError) return fail(error.message, 400);
-    if (error instanceof AuthError) return noStore(jsonError(error));
+    if (error instanceof AuthError) {
+      if (error.status === 401 || error.status === 403) status = "denied";
+      return noStore(jsonError(error));
+    }
     return fail("暂时无法处理问答请求。", 500);
   } finally {
     if (lock !== undefined) active.delete(lock);
+    await auditAi(actor, fileCount ? "ai_file_chat" : "ai_chat", status, { fileCount: fileCount || undefined });
   }
 }

@@ -1,7 +1,18 @@
-export const AI_CAPABILITY_IDS = ["crm.today", "crm.email", "inventory.search", "orders.search", "customers.search", "customers.create", "warehouse.receive", "warehouse.ship", "crm.followup", "quotations.create", "orders.capture"] as const;
+export const AI_CAPABILITY_IDS = ["crm.today", "crm.email", "inventory.search", "orders.search", "customers.search", "customers.create", "warehouse.receive", "warehouse.ship", "crm.followup", "quotations.create", "orders.create", "orders.capture"] as const;
 export type AiCapabilityId = typeof AI_CAPABILITY_IDS[number];
 export type AiTaskStatus = "running" | "completed" | "needs_input" | "unsupported" | "failed";
+export type AiModuleRef = { moduleId: number; revision: number };
+export type AiBatchKind = "customers.create" | "crm.followup" | "quotations.create" | "orders.create" | "products.create" | "products.update" | "modules.add";
+export type AiBatchView = {
+  instruction?: string;
+  revision: number;
+  status: "ready" | "partial" | "done" | "cancelled";
+  completed: number;
+  size: number;
+  rows: { label: string; summary: string; receipt?: string }[];
+};
 export type AiCard = {
+  moduleRef?: AiModuleRef;
   title: string;
   columns: { key: string; label: string }[];
   rows: Record<string, string>[];
@@ -22,6 +33,10 @@ export type AiResult = {
   importCustomers?: boolean;
   guidance?: boolean;
   draft?: AiBusinessDraft;
+  batch?: AiBatchView;
+  /** Private payload. Discarded before serializing any task for the client. */
+  sealedBatch?: string;
+  moduleRefs?: AiModuleRef[];
   mail?: AiMailDraft;
   replacesTaskId?: string;
   retryFollowup?: { id: string; revision: number };

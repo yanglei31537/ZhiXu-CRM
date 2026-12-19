@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 
 import ExcelJS from "exceljs";
 import pg from "pg";
+import { productHierarchy } from "../lib/product-hierarchy.mjs";
 
 export const BASIC_MASTER_IMPORTER_VERSION = 1;
 export const BASIC_MASTER_REPORT_SCHEMA_VERSION = 1;
@@ -888,12 +889,10 @@ function finalizeProducts(context) {
   const productModule = context.modules.products;
   const categoryModule = context.modules.product_categories;
   const brandModule = context.modules.product_brands;
-  const sortedCodes = [...context.productCodes].sort((left, right) => left.localeCompare(right, "en"));
-  const internalCodes = new Set();
-  for (let index = 0; index < sortedCodes.length - 1; index += 1) {
-    const code = sortedCodes[index];
-    if (sortedCodes[index + 1].startsWith(`${code}.`)) internalCodes.add(code);
-  }
+  // This template explicitly uses dotted product trees. Sort only the nodes
+  // after identifying them so punctuation cannot hide a descendant.
+  const nodes = productHierarchy(context.productCodes);
+  const internalCodes = new Set([...nodes.keys()].sort((a, b) => a.localeCompare(b, "en")));
   const resolutionCategories = new Map(context.explicitCategories);
   for (const code of internalCodes) {
     const product = context.productRows.get(code);

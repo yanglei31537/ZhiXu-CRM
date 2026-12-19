@@ -8,6 +8,7 @@ import {
   type CustomerImportValidationError,
 } from "../../../../lib/customer-import";
 import { encryptSecret } from "../../../../lib/secrets";
+import { assistantImports } from "../../../../lib/ai-audit";
 
 export const runtime = "nodejs";
 
@@ -22,29 +23,31 @@ export async function POST(request: Request) {
       return Response.json({ error: "请选择有效的公司" }, { status: 400, headers: NO_STORE_HEADERS });
     }
     const auth = await requireCompanyPermission(request, companyId, "customers.write");
+    const viaAssistant = assistantImports.has(request);
+    const source = viaAssistant ? "ai_assistant" : undefined;
     const db = await ensureDatabase();
     const importId = createId("CIMP");
     const requestId = createId("REQ");
 
     const contentType = request.headers.get("content-type")?.split(";", 1)[0].trim().toLocaleLowerCase();
     if (contentType !== "text/csv" && contentType !== "application/csv") {
-      await writeImportFailure(db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "unsupported_content_type");
+      await writeImportFailure(request, db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "unsupported_content_type");
       return Response.json({ error: "仅支持 UTF-8 编码的 CSV 文件" }, { status: 415, headers: NO_STORE_HEADERS });
     }
 
     const declaredLength = Number(request.headers.get("content-length"));
     if (Number.isFinite(declaredLength) && declaredLength > CUSTOMER_IMPORT_MAX_BYTES) {
-      await writeImportFailure(db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "file_too_large");
+      await writeImportFailure(request, db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "file_too_large");
       return Response.json({ error: `CSV 文件不能超过 ${formatByteLimit(CUSTOMER_IMPORT_MAX_BYTES)}` }, { status: 413, headers: NO_STORE_HEADERS });
     }
 
     const bytes = await request.arrayBuffer();
     if (bytes.byteLength === 0) {
-      await writeImportFailure(db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "empty_file");
+      await writeImportFailure(request, db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "empty_file");
       return Response.json({ error: "CSV 文件为空" }, { status: 400, headers: NO_STORE_HEADERS });
     }
     if (bytes.byteLength > CUSTOMER_IMPORT_MAX_BYTES) {
-      await writeImportFailure(db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "file_too_large");
+      await writeImportFailure(request, db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "file_too_large");
       return Response.json({ error: `CSV 文件不能超过 ${formatByteLimit(CUSTOMER_IMPORT_MAX_BYTES)}` }, { status: 413, headers: NO_STORE_HEADERS });
     }
 
@@ -53,7 +56,7 @@ export async function POST(request: Request) {
     try {
       csv = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
-      await writeImportFailure(db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "invalid_utf8", { fileSha256 });
+      await writeImportFailure(request, db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "invalid_utf8", { fileSha256 });
       return Response.json({ error: "CSV 必须使用 UTF-8 编码" }, { status: 400, headers: NO_STORE_HEADERS });
     }
 
@@ -62,12 +65,12 @@ export async function POST(request: Request) {
       parsed = parseCustomerImportCsv(csv);
     } catch (error) {
       if (!(error instanceof CustomerImportFormatError)) throw error;
-      await writeImportFailure(db, companyId, auth.user.id, auth.user.displayName, importId, requestId, error.code, { fileSha256 });
+      await writeImportFailure(request, db, companyId, auth.user.id, auth.user.displayName, importId, requestId, error.code, { fileSha256 });
       return Response.json({ error: error.message, code: error.code, importedCount: 0 }, { status: error.code === "too_many_rows" ? 413 : 400, headers: NO_STORE_HEADERS });
     }
 
     if (parsed.errors.length) {
-      await writeImportFailure(db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "validation_failed", {
+      await writeImportFailure(request, db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "validation_failed", {
         fileSha256,
         rowCount: parsed.rowCount,
         errorCount: parsed.errors.length,
@@ -79,7 +82,7 @@ export async function POST(request: Request) {
     try {
       encryptedBankAccounts = await Promise.all(parsed.rows.map(row => encryptSecret(row.bankAccount)));
     } catch (error) {
-      await writeImportFailure(db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "encryption_failed", {
+      await writeImportFailure(request, db, companyId, auth.user.id, auth.user.displayName, importId, requestId, "encryption_failed", {
         fileSha256,
         rowCount: parsed.rowCount,
       });
@@ -105,6 +108,7 @@ export async function POST(request: Request) {
           VALUES (?,?,?,?,?,?,?)`).bind(companyId, auth.user.id, auth.user.displayName, "bulk_import_failed", "customer_import", importId, JSON.stringify({
             success: false,
             reasonCode: "database_duplicate",
+            source,
             requestId,
             fileSha256,
             rowCount: parsed.rowCount,
@@ -141,9 +145,9 @@ export async function POST(request: Request) {
           (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json)
           VALUES (?,?,?,?,?,?,?)`).bind(companyId, auth.user.id, auth.user.displayName, "create", "customer", String(customerId), JSON.stringify({
             code,
-            name: row.name,
+            name: viaAssistant ? undefined : row.name,
             customerGroupId,
-            source: "csv_import",
+            ...(viaAssistant ? { source } : { source: "csv_import" }),
             importId,
             rowNumber: row.rowNumber,
             requestId,
@@ -154,6 +158,7 @@ export async function POST(request: Request) {
         (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json)
         VALUES (?,?,?,?,?,?,?)`).bind(companyId, auth.user.id, auth.user.displayName, "bulk_import", "customer_import", importId, JSON.stringify({
           success: true,
+          source,
           requestId,
           fileSha256,
           rowCount: parsed.rowCount,
@@ -164,6 +169,8 @@ export async function POST(request: Request) {
       return { duplicateErrors, customers };
     });
 
+    // The business audit committed in the same transaction. No second AI event.
+    assistantImports.delete(request);
     if (outcome.duplicateErrors.length) {
       return importErrorResponse("发现已存在的客户，未导入任何记录", 409, outcome.duplicateErrors, parsed.rowCount);
     }
@@ -187,6 +194,7 @@ type ImportedCustomer = { row: number; id: number; customerGroupId: number; code
 type ImportDatabase = Awaited<ReturnType<typeof ensureDatabase>>;
 
 async function writeImportFailure(
+  request: Request,
   db: ImportDatabase,
   companyId: number,
   actorUserId: number,
@@ -201,9 +209,11 @@ async function writeImportFailure(
     VALUES (?,?,?,?,?,?,?)`).bind(companyId, actorUserId, actor, "bulk_import_failed", "customer_import", importId, JSON.stringify({
       success: false,
       reasonCode,
+    source: assistantImports.has(request) ? "ai_assistant" : undefined,
       requestId,
       ...detail,
     })).run();
+  assistantImports.delete(request);
 }
 
 function importErrorResponse(message: string, status: number, errors: CustomerImportValidationError[], rowCount: number) {

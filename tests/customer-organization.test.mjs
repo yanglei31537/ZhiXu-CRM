@@ -172,7 +172,7 @@ test("organization APIs enforce permissions, exact subject scope and traceable c
 
 test("orders derive the group from the purchasing entity and return full provenance", async () => {
   const [orders, orderDetail, orderList] = await Promise.all([
-    source("app/api/orders/route.ts"),
+    source("lib/order-create.ts"),
     source("app/api/orders/[id]/route.ts"),
     source("lib/order-list-service.ts"),
   ]);

@@ -2,7 +2,39 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { presentAuditLog } from "../lib/audit-log.ts";
+import { aiAuditReference, presentAuditLog } from "../lib/audit-log.ts";
+
+test("AI diary distinguishes employee actions, unconfirmed work, failure and unknown delivery", () => {
+  for (const [action, status, outcome, label] of [
+    ["ai_query","needs_input","pending","待补充"], ["ai_query","unsupported","failed","暂不支持"],
+    ["ai_query","denied","failed","已拒绝"], ["ai_query","failed","failed","执行失败"],
+    ["ai_chat","completed","success","自由问答"], ["ai_file_chat","failed","failed","文件问答"],
+    ["ai_draft_save","draft","success","保存业务草稿"], ["ai_confirm","posted","success","确认办理"],
+    ["ai_customer_email_sending","sending","pending","提交客户邮件"], ["ai_customer_email_sent","sent","success","服务器已接受"],
+    ["ai_customer_email_failed","failed","failed","发送客户邮件失败"], ["ai_customer_email_unknown","unknown","pending","待核实"],
+    ["ai_batch_done","posted","success","完成批量任务"], ["ai_batch_failed","failed","failed","批量任务失败"],
+    ["ai_batch_cancel","cancelled","cancelled","已办理 2/3 项"],
+  ]) {
+    const row = presentAuditLog({ actor:"员工甲",actor_user_id:7,action,entity_type:"ai_task",entity_id:"t-1",
+      detail_json: { status,step:2,total:3,receipt:"客户姓名 private-person",fileName:"private.csv",content:"private-mail" } });
+    assert.equal(row.outcome,outcome);
+    assert.equal(row.actorUserId,7);
+    assert.ok(row.summary.includes("员工甲通过 AI 助手") && row.summary.includes(label), row.summary);
+    assert.doesNotMatch(JSON.stringify(row),/private/);
+  }
+});
+
+test("AI batch shows only the allowed field names and receipt identifiers", () => {
+  assert.equal(aiAuditReference("客户 KH-12345 · private-person 已创建"), "客户编码 KH-12345");
+  assert.equal(aiAuditReference("报价草稿已创建（QT-20260102-ABCD）"), "报价单号 QT-20260102-ABCD");
+  assert.equal(aiAuditReference("客户跟进记录 #123 已保存。回访待办 #456 已登记，截止 2026-01-01"), "跟进编号 #123、#456");
+  assert.equal(aiAuditReference("商品编码 A1 private-secret"), undefined);
+  const row = presentAuditLog({ actor:"员工甲",action:"ai_batch_item",entity_type:"ai_task",
+    detail_json: JSON.stringify({kind:"products.update",status:"posted",step:2,total:5,batch:1,receipt:"商品编码 A1",
+      changedFields:["model","barcode","private-field"],fields:{model:"private-model"}}) });
+  for (const label of ["修改商品","第 1 批","第 2/5 项","型号、条码","商品编码 A1"]) assert.ok(row.summary.includes(label), row.summary);
+  assert.doesNotMatch(JSON.stringify(row),/private/);
+});
 
 test("operational workflow events identify the actual action and document", () => {
   for (const [action, entity, expected] of [
