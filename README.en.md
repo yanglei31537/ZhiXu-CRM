@@ -1,0 +1,63 @@
+# ZhiXu CRM · 1.1.0
+
+[简体中文](README.md) · **English**　|　[Company server](docs/install.en.md) · [Local trial](docs/quickstart.en.md) · [Linux or cloud](docs/cloud-deployment.en.md) · [License](LICENSE)
+
+ZhiXu CRM (智序 CRM) helps small teams track customers, quotes, orders, inventory and payments. **Install it once on a company server.** Sales, warehouse and finance staff can all open the same HTTPS address in a browser. Each person signs in with their own account and sees only the records their role allows.
+
+The interface is currently in Simplified Chinese. The English guides include the Chinese button labels so you can follow along on screen.
+
+## Choose a starting point
+
+| I want to… | Start here |
+| --- | --- |
+| Explore the system on one computer | [Run a local trial](docs/quickstart.en.md) with Docker Compose and a fresh PostgreSQL database. |
+| Share one system across offices or departments | [Install a Windows company server](docs/install.en.md) and connect through a browser. |
+| Use an existing Linux server or cloud VM | [Deploy the container](docs/cloud-deployment.en.md) with private PostgreSQL, persistent storage and an HTTPS proxy. |
+| Join an existing company | [Sign in as an employee](docs/install.en.md#employee). A desktop client is optional. |
+
+[Download current source](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) · [Official repository](https://github.com/yanglei131537-debug/ZhiXu-CRM)
+
+The source archive includes the server, web interface, desktop entry points and build scripts. Windows installers must be built separately. The archive contains no preconfigured company database, customer files, passwords or service keys.
+
+**Security update.** The main branch adds login protection, Windows gateway timeouts and [pre-release security checks](docs/security-checks.md#english) after the original `v1.1.0` tag. Existing installations and the old tag remain unchanged. Pin and record the commit you tested before deployment.
+
+## What teams can do
+
+| Area | Examples |
+| --- | --- |
+| Sales | Track contacts, opportunities and follow-ups. Prepare quotes and review order history. |
+| Purchasing and inventory | Receive purchases, check stock movements, reserve goods and process shipments and returns. |
+| Finance | Track receivables, payables, receipts, payments, invoices and reports. |
+| Data import | Check Excel and CSV files, search and group rows, review the results and approve imports. |
+| AI assistant | Query authorized records, analyze data and prepare drafts for confirmation. Configure a model provider first. |
+| Shared email | Match incoming messages to contacts, track read status and draft replies. Configure inbound and outbound mail separately. |
+
+Next.js and TypeScript serve the application. PostgreSQL stores business records. A Rust command-line tool handles selected spreadsheet checks, filters and calculations. Business services enforce permissions, review and database writes. Spreadsheet processing time alone does not measure a complete import.
+
+## What changed in 1.1.0
+
+- Filters wrap in narrow windows. Long forms scroll vertically and wide tables scroll horizontally. Select the ZhiXu logo to return to the workspace.
+- Filter products and suppliers by field. Add custom fields and modules from business screens. For a value to affect settlement, configure the relevant rules and approvals.
+- Update profile photos, manage AI services in one place and open the desktop assistant in its own window.
+- Download the activity log as TXT or Excel for a chosen date range.
+
+Before upgrading, back up the database, attachments and configuration. Keep the encryption key safe and test the upgrade on an isolated copy.
+
+## Access and privacy
+
+Company owners manage their organization. Administrators manage members and services within their authority. Finance, warehouse, operations, review and read-only roles can be tailored to a team. Windows maintenance privileges alone do not grant access to customers, orders or secrets.
+
+Reading customer email requires company access and permissions for customer records, relationships and email. Sending requires an additional permission. An incoming message does not count as a completed follow-up.
+
+Use fictional records for testing. Check your organization's data policy before connecting an external model, mailbox or storage service. See the [user guide](docs/user-guide.md) and [security notes](SECURITY.md) in Chinese.
+
+## Free self-use and restrictions
+
+ZhiXu CRM is **source-available** under a custom license. It allows free personal use and internal business operations. A shop can sell its own products while using ZhiXu to manage orders. A company may pay its staff and purchase ordinary infrastructure for its own operations.
+
+- You may not sell or otherwise monetize the software, original or modified, directly or indirectly. This includes paid hosting, access, APIs, deployment, customization, support, training, advertising, referral fees and bundling.
+- If you change the code, publish the complete corresponding source free of charge under the same terms by the earliest of first use, delivery, distribution or provision of access, including internal use. Include change notes, dates and build instructions. Ordinary configuration and entering business data do not require source publication.
+- Keep attribution, the license, third-party notices and the official repository link. Never publish business records, credentials, backups or private configuration.
+- If someone charged you for a copy, preserve the listing and receipt privately. Report it to the platform. Share only public, redacted information in GitHub issues.
+
+The [Chinese license text](LICENSE) governs. The license is not OSI-approved. [Third-party components](THIRD_PARTY.md) retain their own terms.

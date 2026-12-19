@@ -1,10 +1,12 @@
 # 智序 CRM 本机快速试用
 
+[中文首页](../README.md) · [English](quickstart.en.md) · [全公司共用一台服务器](install.md)
+
 按本文可在本机启动 CRM 网页版和独立的 PostgreSQL 17 实例，完成首次登录并录入一条虚构客户记录。Docker 镜像构建时会编译 Rust 数据引擎，宿主机只需支持 Linux 容器的 Docker 和 Compose v2。Windows 用户可使用 Docker Desktop 的 Linux 容器模式。本文不涉及 Windows 桌面安装包制作或生产部署。
 
 ## 1. 准备独立环境
 
-进入包含 `docker-compose.yml` 和 `Dockerfile` 的全新源码目录。首次构建需要下载容器镜像、npm 包和 Rust 依赖。
+[下载主分支源码](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) 并解压。进入包含 `docker-compose.yml` 和 `Dockerfile` 的目录。首次构建需要下载容器镜像、npm 包和 Rust 依赖。建议使用仍受支持的 Docker Engine 28 或更高版本，参阅 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
 
 ```sh
 docker compose version

@@ -1,6 +1,23 @@
 # 智序 CRM · 1.1.0
 
-[官方源码](https://github.com/yanglei131537-debug/ZhiXu-CRM) · [本机快速试用](docs/quickstart.md) · [使用手册](docs/user-guide.md) · [完整许可](LICENSE)
+**简体中文** · [English](README.en.md)　|　[公司服务器安装](docs/install.md) · [本机试用](docs/quickstart.md) · [云端自建](docs/cloud-deployment.md) · [使用手册](docs/user-guide.md) · [许可](LICENSE)
+
+智序 CRM 帮助团队管理客户、报价、订单、采购、库存和回款。**公司只需部署一套系统，员工用浏览器打开同一个 HTTPS 地址，各自登录。** 数据统一保存在服务器上，每个人按权限查看和操作。
+
+## 从哪里开始
+
+| 你的目标 | 推荐做法 |
+| --- | --- |
+| 先在自己电脑上体验 | 按 [Docker 快速试用](docs/quickstart.md) 启动独立空库，仅供本机访问 |
+| 办公室、仓库和财务一起用 | 按 [Windows 公司服务器安装教程](docs/install.md) 在一台常开主机上安装，员工用网页接入 |
+| 公司已有 Linux 服务器或云主机 | 按 [容器部署教程](docs/cloud-deployment.md) 配置私有数据库、持久存储和 HTTPS 入口 |
+| 管理员已经部署好了 | 看 [员工如何登录](docs/install.md#employee)。浏览器即可使用，也可选装桌面客户端 |
+
+**下载提示**　[官方仓库](https://github.com/yanglei131537-debug/ZhiXu-CRM) 的 [主分支源码 ZIP](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) 包含公司版源码和构建脚本。此版本未附带签名的 Windows 安装包，源码解压后找不到 `Install-System.exe` 属于正常情况。请勿在每台员工电脑上分别初始化数据库。
+
+**安全更新**　主分支已在 `v1.1.0` 标签之后补充登录保护、Windows 网关超时和 [发布前安全检查](docs/security-checks.md)。旧标签与已安装的程序保持原样。正式部署请固定并记录验收通过的提交版本。
+
+## 使用许可
 
 **免费自用，严禁收费。** 你可以用智序管理自己的公司，也可以自行改进。任何人都不得销售原版、改版或借本项目直接、间接获利。改版投入使用前须按同一许可免费公开对应完整源码。公开源码不代表允许商业再分发。本项目采用自定义源码可用许可，不属于 OSI 认可的开源许可。
 
@@ -66,6 +83,4 @@
 
 详见 [LICENSE](LICENSE)。权利人保留依法取证、投诉、要求停止侵害、下架及索赔的权利。第三方依赖遵守各自的许可证，见 [第三方说明](THIRD_PARTY.md)。
 
-## English
-
-ZhiXu CRM is source-available for free personal use and internal business operations. Selling or monetizing the original, forks, modified versions or related services is prohibited. Publish complete modifications under the same terms before putting them into use. Do not publish business data or credentials. The [Chinese license](LICENSE) governs.
+[English overview](README.en.md) · [Install a company server](docs/install.en.md) · [Try it locally](docs/quickstart.en.md)
