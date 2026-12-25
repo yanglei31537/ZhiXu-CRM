@@ -30,6 +30,9 @@ function hooks(fetch = async () => { throw new Error("unexpected fetch"); }) {
     "./InlineFieldSettings": { FieldSetupButton: Symbol("add field") },
     "./ConfigurableDataTable": { default: Symbol("configurable table") },
     "./QuotationOutputActions": { default: Symbol("quotation output actions") },
+    "./ReceiptsPanel": { QuotationReceipts: Symbol("quotation receipts"), CurrentReceiptNotice: Symbol("current receipt"),
+      useCurrentReceipt: () => ({ blocked: false, refresh() {} }) },
+    "./OrderCheckPanel": { OrderCheckPreview: Symbol("order check") },
     "./GuardedModalLayer": { default: Symbol("guarded modal"), notifyWorkspaceFormSaved(form) { form.savedEvents = (form.savedEvents ?? 0) + 1; } },
   };
   const exports = {};

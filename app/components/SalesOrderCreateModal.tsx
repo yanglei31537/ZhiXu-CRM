@@ -3,6 +3,8 @@ import GuardedModalLayer, { notifyWorkspaceFormSaved } from "./GuardedModalLayer
 
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
+import { OrderCheckPreview } from "./OrderCheckPanel";
+import { useOrderEvidenceDraft } from "./OrderEvidence";
 import { FieldSetupButton } from "./InlineFieldSettings";
 import CustomFieldValuesEditor, { customFieldInput, customValuesFromForm, useCustomFieldDefinitions, withoutCustomInputs } from "./CustomFieldValuesEditor";
 import { fieldRule, fieldVersion, requiresCredit, ruleLabels, type SalesPreset } from "../../lib/sales-field-rules";
@@ -14,12 +16,13 @@ type DraftLine = { key: string; productId: number | null; productCode: string; p
 const blankLine = (): DraftLine => ({ key: crypto.randomUUID(), productId: null, productCode: "", productName: "", specification: "", unit: "", quantity: "1", unitPrice: "" });
 const money = (value: number) => value.toLocaleString("zh-CN", { style: "currency", currency: "CNY" });
 
-export default function SalesOrderCreateModal({ companyId, assignmentFields, onClose, onCreated, canBill, preset }: {
-  companyId: number; canBill:boolean; preset?:SalesPreset; assignmentFields: ReactNode; onClose: () => void; onCreated: () => Promise<void>;
+export default function SalesOrderCreateModal({ companyId, customerId, permissions, assignmentFields, onClose, onCreated, canBill, preset }: {
+  companyId: number; customerId?: number; permissions?: readonly string[]; canBill:boolean; preset?:SalesPreset; assignmentFields: ReactNode; onClose: () => void; onCreated: () => Promise<void>;
 }) {
   const [lines, setLines] = useState<DraftLine[]>(() => [blankLine()]);
   const [taxRate, setTaxRate] = useState("0.13");
   const [amountOnly, setAmountOnly] = useState(false);
+  const [manualAmount, setManualAmount] = useState("");
   const orderFields = useCustomFieldDefinitions(companyId,"order");
   const lineFields = useCustomFieldDefinitions(companyId,"order_item",!amountOnly);
   const [manualCredit, setManualCredit] = useState(false);
@@ -34,6 +37,7 @@ export default function SalesOrderCreateModal({ companyId, assignmentFields, onC
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [created, setCreated] = useState(false);
+  const evidence = useOrderEvidenceDraft(saving || created);
   const requestId = useRef<string | null>(null);
   const submitting = useRef(false);
   useEffect(() => {
@@ -49,6 +53,11 @@ export default function SalesOrderCreateModal({ companyId, assignmentFields, onC
   const amounts = useMemo(() => lines.map(line => {
     try { return calculateSalesLine(line.quantity, line.unitPrice, taxRate); } catch { return null; }
   }), [lines, taxRate]);
+  const checkTotal = useMemo(() => {
+    if (amountOnly) return manualAmount;
+    try { return sumSalesOrderLines(parseSalesOrderLines(lines, taxRate)).amountIncludingTax; }
+    catch { return ""; }
+  }, [lines, taxRate, amountOnly, manualAmount]);
   function patch(key: string, value: Partial<DraftLine>) { setLines(current => current.map(row => row.key === key ? { ...row, ...value } : row)); }
   function chooseProduct(key: string, id: number) {
     const product = products.find(item => item.id === id);
@@ -72,6 +81,7 @@ export default function SalesOrderCreateModal({ companyId, assignmentFields, onC
         requestId.current ??= crypto.randomUUID();
         const payload = { ...withoutCustomInputs(form,"head_","item_"), companyId, taxRate, items, requestId: requestId.current,
           customValues,orderFieldVersion:fieldVersion(orderFields.fields),itemFieldVersion:fieldVersion(lineFields.fields),
+          ...evidence.payload(),
           ...(items.length ? sumSalesOrderLines(items) : {}) };
         const response = await fetch("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         const data = await response.json();
@@ -86,7 +96,7 @@ export default function SalesOrderCreateModal({ companyId, assignmentFields, onC
   }
   return <GuardedModalLayer busy={saving} onClose={onClose} className="modal-layer" role="dialog" aria-modal="true" aria-label="新建销售订单">
     <button data-dialog-dismiss className="modal-backdrop" aria-label="关闭" disabled={saving} onClick={onClose} />
-    <form className="modal-card modal-wide" style={{ width: "min(1200px, 96vw)" }} onSubmit={submit}>
+    <form className="modal-card modal-wide" style={{ width: "min(1200px, 96vw)" }} onSubmit={submit} {...evidence.formProps}>
       <div className="panel-title"><h2>新建销售订单</h2><button data-dialog-dismiss type="button" className="icon-only" aria-label="关闭" disabled={saving} onClick={onClose}><X size={19} /></button></div>
       <fieldset className="settings-fieldset" disabled={saving || created}>
         <div className="form-grid">{assignmentFields}
@@ -94,8 +104,9 @@ export default function SalesOrderCreateModal({ companyId, assignmentFields, onC
           <label><span>订单日期 *</span><input name="orderDate" type="date" required value={orderDay} onChange={e=>setOrderDay(e.target.value)} max={businessToday()} /></label>
           <label><span>税率（含税单价）</span><select value={taxRate} onChange={event => setTaxRate(event.target.value)}>{["0.13", "0.09", "0.06", "0.03", "0"].map(rate => <option key={rate} value={rate}>{Number(rate) * 100}%</option>)}</select></label>
           <label><span>录入方式</span><select value={amountOnly ? "amount" : "items"} onChange={event => setAmountOnly(event.target.value === "amount")}><option value="items">商品明细订单</option><option value="amount">历史金额登记（不参与库存）</option></select></label>
-          {amountOnly && <label><span>含税金额 *</span><input name="amountIncludingTax" type="number" min="0.01" step="0.01" required /></label>}
+          {amountOnly && <label><span>含税金额 *</span><input value={manualAmount} onChange={e => setManualAmount(e.target.value)} name="amountIncludingTax" type="number" min="0.01" step="0.01" required /></label>}
         </div>
+        {evidence.editor}
         <div onChange={event=>{
           const target = event.target as HTMLInputElement;
           if (target.form) setMatchedCredit(requiresCredit(orderFields.fields,customValuesFromForm(new FormData(target.form), orderFields.fields,"head_")));
@@ -131,12 +142,16 @@ export default function SalesOrderCreateModal({ companyId, assignmentFields, onC
           </label>
           {credit && <label><span>应收到期日 *</span><input name="creditDueDate" type="date" min={orderDay} required /></label>}
           {credit && <small className="wide muted">{matchedCredit && "已匹配自定义赊销条件。"}本单按含税金额确认一笔应收，不增加现金流水。收款在往来台账登记，可分次收款。确认后原单将锁定，请先核对。</small>}
+          {!!customerId && permissions && !!checkTotal && <div className="wide">
+            <OrderCheckPreview companyId={companyId} permissions={permissions} customerId={customerId}
+              amountIncludingTax={checkTotal} items={amountOnly ? [] : lines} />
+          </div>}
           {credit && !canBill && <p className="wide form-error">该规则需收付款权限，请由有权限的同事确认。</p>}
         </div>
       </fieldset>
       {created && <p role="status">订单已保存；若列表刷新失败，可重新刷新，不会再次创建订单。</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <div className="review-actions"><button data-dialog-dismiss type="button" className="secondary-btn" disabled={saving} onClick={onClose}>取消</button><button className="primary-btn" disabled={saving || !fieldsReady || (credit && !canBill)}>{saving ? "正在处理…" : created ? "刷新并完成" : credit ? "保存并确认应收" : "保存订单"}</button></div>
+      <div className="review-actions"><button data-dialog-dismiss type="button" className="secondary-btn" disabled={saving} onClick={onClose}>取消</button><button className="primary-btn" disabled={saving || evidence.blocked || !fieldsReady || (credit && !canBill)}>{saving ? "正在处理…" : created ? "刷新并完成" : credit ? "保存并确认应收" : "保存订单"}</button></div>
     </form>
   </GuardedModalLayer>;
 }

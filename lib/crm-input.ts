@@ -2,6 +2,11 @@ import { isStrictCalendarDate } from "./business-date";
 
 export const CRM_STAGES = ["new", "contacted", "qualified", "proposal", "won", "lost"] as const;
 export type CrmStage = typeof CRM_STAGES[number];
+export const STAGE_NAMES: Record<CrmStage, string> = {
+  new: "新线索", contacted: "已联系", qualified: "需求确认", proposal: "方案报价", won: "赢单", lost: "失单",
+};
+export const LOSS_CATEGORIES = ["预算或价格", "需求不符", "竞品胜出", "交付周期", "项目暂停", "联系中断", "其他"] as const;
+export type LossCategory = typeof LOSS_CATEGORIES[number];
 export const CRM_KINDS = ["call", "email", "meeting", "note", "task"] as const;
 export const CRM_ENTITIES = ["contact", "opportunity", "activity"] as const;
 export type CrmEntity = typeof CRM_ENTITIES[number];

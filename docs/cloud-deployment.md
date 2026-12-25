@@ -14,9 +14,9 @@
 - 从干净目录构建。不要把配置、密钥、数据库或备份放入构建目录。
 
 ```sh
-git clone --depth 1 --branch main https://github.com/yanglei131537-debug/ZhiXu-CRM.git
+git clone --depth 1 --branch main https://github.com/yanglei31537/ZhiXu-CRM.git
 cd ZhiXu-CRM
-docker build -t zhixu-crm:1.2.0-local .
+docker build -t zhixu-crm:2.2.0-local .
 docker compose ls -a
 docker volume ls
 ```
@@ -51,7 +51,7 @@ LOCAL_STORAGE_PATH=/app/data/storage
 ```yaml
 services:
   app:
-    image: zhixu-crm:1.2.0-local
+    image: zhixu-crm:2.2.0-local
     restart: unless-stopped
     env_file:
       - ./server.env

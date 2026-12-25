@@ -7,6 +7,8 @@ import AssistantWindowFrame from "./AssistantWindowFrame";
 import frame from "./AssistantWindow.module.css";
 import AiMediaChat, { type AssistantModel } from "./AiMediaChat";
 import mediaStyles from "./AiMediaChat.module.css";
+import { canUsePrompt, canUseTool, growthIntent } from "../../lib/growth-navigation";
+import GrowthAssistant, { type GrowthPrompt } from "./GrowthAssistant";
 import AiCustomerMail from "./AiCustomerMail";
 import AiCustomerImport from "./AiCustomerImport";
 import AiDiagnostics from "./AiDiagnostics";
@@ -15,7 +17,7 @@ import AiBusinessDraftEditor from "./AiBusinessDraft";
 import type { AiCapabilityId, AiCapabilityInfo, AiConversation, AiTask, AiCard, AiRowRef } from "../../lib/ai-assistant-types";
 import styles from "./AiAssistant.module.css";
 
-type Props = { companyId: number; companyName: string; currentUserId: number; permissions: readonly string[]; module: string; moduleLabel: string; isSystemAdmin?: boolean; onOpenReview?: () => void; standalone?: boolean; initialConversationId?: string };
+type Props = { role?: string; companyId: number; companyName: string; currentUserId: number; permissions: readonly string[]; module: string; moduleLabel: string; isSystemAdmin?: boolean; onOpenReview?: () => void; standalone?: boolean; initialConversationId?: string };
 type Listing = { conversations: AiConversation[]; capabilities: AiCapabilityInfo[]; model: AssistantModel };
 type MessagePayload = { action: "message"; companyId: number; conversationId: string; requestId: string; text: string; module: string; capability: AiCapabilityId | null; source?: AiRowRef };
 
@@ -73,6 +75,9 @@ function AssistantWorkspace(props: Props) {
   const [pendingReply, setPendingReply] = useState("");
   const [listing, setListing] = useState<Listing | null>(null);
   const [media, setMedia] = useState(false);
+  const [growth, setGrowth] = useState(false);
+  const [growthPrompt, setGrowthPrompt] = useState<GrowthPrompt>();
+  const canGrowth = canUseTool("automation", props.permissions, props.role);
   const cloud = listing?.model.intakeProvider === "alibaba_bailian";
   const [conversationId, setConversationId] = useState("");
   const [tasks, setTasks] = useState<AiTask[]>([]);
@@ -82,7 +87,8 @@ function AssistantWorkspace(props: Props) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [retryPayload, setRetryPayload] = useState<MessagePayload | null>(null);
-  const [paperRetry, setPaperRetry] = useState<{ file: File; conversationId: string; requestId: string } | null>(null);
+  const [paperRetry, setPaperRetry] = useState<{ file: File; conversationId: string; requestId: string; fromChat?: boolean } | null>(null);
+  const submittedPictures = useRef(new WeakSet<File>());
   const fileInput = useRef<HTMLInputElement>(null);
   const lifetime = useRef<AbortController | null>(null);
   const listEnd = useRef<HTMLDivElement>(null);
@@ -196,7 +202,7 @@ function AssistantWorkspace(props: Props) {
     return () => window.removeEventListener("beforeunload", guard);
   }, [open, unfinished]);
   function openAttachments(files: File[]) {
-    setMedia(true);
+    setGrowth(false); setMedia(true);
     window.dispatchEvent(new CustomEvent("zhixu-assistant-files", {
       detail: { companyId: props.companyId, userId: props.currentUserId, files },
     }));
@@ -209,7 +215,7 @@ function AssistantWorkspace(props: Props) {
   function closePanel() {
     if (unfinished()) { setMinimized(true); return; }
     setPendingReply(""); setSelected(null); setCapability("");
-    setMedia(false); setOpen(false);
+    setGrowth(false); setGrowthPrompt(undefined); setMedia(false); setOpen(false);
   }
 
   async function selectConversation(id: string) {
@@ -255,6 +261,19 @@ function AssistantWorkspace(props: Props) {
 
   async function send(existing?: MessagePayload, daily = false) {
     if (inFlight.current || busy || !lifetime.current || (!daily && !existing && !text.trim() && !capability) || protectDraft()) return;
+    // Only route a fresh, automatic request. Existing drafts and follow-ups stay in their conversation.
+    if (!daily && !existing && !capability && !selected && !editable && !pending) {
+      const tool = growthIntent(text);
+      if (tool) {
+        if (!canGrowth || !canUsePrompt(tool, text, props.permissions, props.role)) {
+          setError("当前岗位没有使用该经营工具的权限。");
+          return;
+        }
+        setGrowthPrompt({ tool, phrase: text.trim(), seed: Date.now() });
+        setMedia(false); setGrowth(true); setText(""); setError(""); setRetryPayload(null);
+        return;
+      }
+    }
     const signal = lifetime.current.signal;
     inFlight.current = true; setSending(true); setError("");
     let payload: MessagePayload | undefined = existing;
@@ -285,7 +304,7 @@ function AssistantWorkspace(props: Props) {
     } finally { inFlight.current = false; if (!signal.aborted) setSending(false); }
   }
 
-  async function uploadPaper(file: File, previous?: NonNullable<typeof paperRetry>) {
+  async function uploadPaper(file: File, previous?: NonNullable<typeof paperRetry>, fromChat = previous?.fromChat) {
     if (busy || inFlight.current || !lifetime.current) return;
     if (cloud && (file.type === "application/pdf" || file.size > 7 * 1024 * 1024)) { setError("百炼纸单识别支持 7MB 以内的照片，请先将 PDF 转成图片。"); return; }
     if (!file.size || file.size > 20 * 1024 * 1024) { setError("请选择 20MB 以内的照片或 PDF"); return; }
@@ -301,13 +320,16 @@ function AssistantWorkspace(props: Props) {
         setConversationId(id); selectedConversation.current = id;
         try { localStorage.setItem(storageKey, id); } catch { /* optional */ }
       }
-      payload ??= { file, conversationId: id, requestId: crypto.randomUUID() }; setPaperRetry(payload);
+      payload ??= { file, conversationId: id, requestId: crypto.randomUUID(), fromChat }; setPaperRetry(payload);
       const form = new FormData(); form.set("companyId", String(props.companyId)); form.set("conversationId", payload.conversationId); form.set("requestId", payload.requestId); form.set("file", payload.file);
       const response = await fetch("/api/assistant/paper", { method: "POST", body: form, signal, credentials: "include" });
       const body = await response.json(); if (!response.ok) throw new Error(body.error || "文件识别失败");
       if (signal.aborted) return;
       if (!body.task) throw new Error("请刷新会话核对识别结果");
-      setTasks(current => [...current.filter(task => task.id !== body.task.id), body.task]); setPaperRetry(null); setCapability(""); setText("");
+      setTasks(current => [...current.filter(task => task.id !== body.task.id), body.task]); setPaperRetry(null);
+      if (!fromChat) { setCapability(""); setText(""); }
+      else if (body.task.status !== "failed") submittedPictures.current.add(file);
+      payload = undefined;
       setListing(await assistantFetch<Listing>(baseUrl, signal));
     } catch (reason) { if (!signal.aborted) { setError(reason instanceof Error ? reason.message : "上传中断，请核对原请求"); if (payload) setPaperRetry(payload); } }
     finally { inFlight.current = false; if (!signal.aborted) setSending(false); }
@@ -321,6 +343,26 @@ function AssistantWorkspace(props: Props) {
   const retry = latest?.result?.retryFollowup;
   const candidate = retry ? tasks.find(t=>t.id === retry.id && t.result?.draft?.revision === retry.revision) : latest;
   const editable = candidate?.result?.draft?.kind === "crm.followup" && candidate.result.draft.status === "draft";
+  function transferPicture(file: File) {
+    if (busy || inFlight.current || !listing) return;
+    if (submittedPictures.current.has(file)) {
+      window.alert("这张图片已提交，请到业务办理或审核中心核对，避免重复录单。");
+      return;
+    }
+    if (paperRetry || retryPayload) {
+      setGrowth(false); setMedia(false);
+      window.alert("上次提交的结果待核对，请先在业务办理中核对原请求或重试。");
+      return;
+    }
+    if (sheet || importing || dirty() || awaitingReview || selected || (pending && pending !== "orders.capture")) {
+      window.alert("请先处理业务办理中的待办或草稿，再转订单审核。");
+      return;
+    }
+    const service = cloud ? "已配置的百炼云端识别服务" : "公司配置的订单识别服务";
+    if (!window.confirm("将「" + file.name + "」发送至" + service + "，生成待审核订单？\n仅提交这一张图片，不发送聊天内容或其他附件。审核通过后才会入库。")) return;
+    setGrowth(false); setMedia(false);
+    void uploadPaper(file, undefined, true);
+  }
   return <>
     {!props.standalone && <button type="button" className={styles.trigger} aria-label="AI 助手" title="在独立窗口打开 AI 助手" onClick={() => void launch()}><Bot size={18} /><span>AI 助手</span></button>}
     {open && <AssistantWindowFrame panel={panel} standalone={props.standalone} minimized={minimized}
@@ -329,23 +371,31 @@ function AssistantWorkspace(props: Props) {
           客户邮件回复草稿已就绪。
           <button type="button" disabled={busy} onClick={() => {
             if (unfinished()) { window.alert("请先处理当前输入、附件或草稿，再切换到客户邮件。"); return; }
-            setMedia(false); void selectConversation(pendingReply); setPendingReply("");
+            setGrowth(false); setMedia(false); void selectConversation(pendingReply); setPendingReply("");
           }}>查看草稿</button>
           <button type="button" onClick={() => setPendingReply("")}>稍后</button>
         </div>}
         <div className={styles.context}><span>{props.companyName}</span><ChevronRight size={13} /><span>{props.moduleLabel}</span><small>仅本人会话</small></div>
         <div className={mediaStyles.modes} role="group" aria-label="助手模式">
-          <button type="button" aria-pressed={!media} onClick={()=>setMedia(false)}>业务办理</button>
-          <button type="button" aria-pressed={media} onClick={()=>setMedia(true)}>自由对话 · 文件与图片</button>
+          <button type="button" aria-pressed={!media && !growth} onClick={() => { setGrowth(false); setMedia(false); }}>业务办理</button>
+          {canGrowth && <button type="button" aria-pressed={growth} onClick={() => {
+            setMedia(false); setGrowth(true);
+            setGrowthPrompt(previous => previous ?? { tool: "automation", phrase: "", seed: Date.now() });
+          }}>经营助手</button>}
+          <button type="button" aria-pressed={media} onClick={() => { setGrowth(false); setMedia(true); }}>自由对话 · 文件与图片</button>
         </div>
         <AiMediaChat visible={media} companyId={props.companyId} userId={props.currentUserId}
+          onPaper={props.permissions.includes("intake.create") && props.permissions.includes("reviews.read") ? transferPicture : undefined}
+          paperBusy={busy || !listing}
           model={listing?.model} refresh={async () => {
             const signal = lifetime.current?.signal;
             if (!signal) return;
             const updated = await assistantFetch<Listing>(baseUrl, signal);
             if (!signal.aborted) setListing(updated);
           }}/>
-        <div hidden={media} className={mediaStyles.business}
+        {canGrowth && growthPrompt && <GrowthAssistant key={growthPrompt.seed} visible={growth} prompt={growthPrompt}
+          companyId={props.companyId} currentUserId={props.currentUserId} role={props.role} permissions={props.permissions} />}
+        <div hidden={media || growth} className={mediaStyles.business}
           onDragOver={event => {
             if (!media && !importing && event.dataTransfer.types.includes("Files")) {
               event.preventDefault(); event.dataTransfer.dropEffect = "copy";

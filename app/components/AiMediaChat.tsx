@@ -10,7 +10,7 @@ export type AssistantModel = {
   ready: boolean; message: string; serviceName: string; model: string; target: string; intakeProvider: string | null;
 };
 
-type Props = { companyId: number; userId: number; model?: AssistantModel; refresh: () => Promise<void>; visible: boolean };
+type Props = { companyId: number; userId: number; model?: AssistantModel; refresh: () => Promise<void>; visible: boolean; onPaper?: (file: File) => void; paperBusy?: boolean };
 type Exchange = { id: number; question: string; answer: string; files: string[] };
 type PendingFile = { id: number; file: File; sent: boolean };
 type FileEvent = { companyId: number; userId: number; files: File[] };
@@ -95,7 +95,7 @@ export default function AiMediaChat(props: Props) {
   return <Conversation key={props.userId + "-" + props.companyId} {...props} />;
 }
 
-function Conversation({ companyId, userId, model, refresh, visible }: Props) {
+function Conversation({ companyId, userId, model, refresh, visible, onPaper, paperBusy }: Props) {
   const [question, setQuestion] = useState("");
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [messages, setMessages] = useState<Exchange[]>([]);
@@ -308,8 +308,11 @@ function Conversation({ companyId, userId, model, refresh, visible }: Props) {
           <ul className={styles.files} aria-label="本次发送的附件">
             {files.map(({id,file}) => {
               const Icon = /\.(jpe?g|png|webp)$/i.test(file.name) ? Photo : /\.(csv|xlsx|tsv|ods)$/i.test(file.name) ? Table2 : FileText;
-              return <li key={id} title={file.name}>
+              const canTransfer = onPaper && Icon === Photo && ["image/jpeg", "image/png", "image/webp"].includes(file.type);
+              return <li key={id} title={file.name} className={canTransfer ? styles.paperRow : undefined}>
                 <Icon size={15}/><bdi>{file.name}</bdi><small>{sizeLabel(file.size)}</small>
+                {canTransfer && <button type="button" className={styles.toReview} disabled={busy || changed || confirmClear || paperBusy}
+                  title="确认后仅将这张图片发送至公司配置的订单识别服务" onClick={() => onPaper(file)}>转订单审核</button>}
                 <button type="button" disabled={busy} aria-label={"移除附件 " + file.name}
                   onClick={()=>{setFiles(items=>items.filter(item=>item.id!==id)); setError("");}}><X size={14}/></button>
               </li>;

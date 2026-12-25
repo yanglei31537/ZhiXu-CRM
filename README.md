@@ -1,8 +1,33 @@
-# 智序 CRM · 1.2.0
+# 智序 CRM · 2.2.0
 
 **简体中文** · [English](README.en.md)　|　[公司服务器安装](docs/install.md) · [本机试用](docs/quickstart.md) · [云端自建](docs/cloud-deployment.md) · [使用手册](docs/user-guide.md) · [许可](LICENSE)
 
 智序 CRM 帮助团队管理客户、报价、订单、采购、库存和回款。**公司只需部署一套系统，员工用浏览器打开同一个 HTTPS 地址，各自登录。** 数据统一保存在服务器上，每个人按权限查看和操作。
+
+## 2.2 · 边聊边核单
+
+销售录入订单时，可以把客户发来的原单图片放进备注。审核人打开单据就能对照数量、单价和交期，有疑问时可把聊天窗口拖到单据旁边，引用原消息向同事确认。
+
+- **内部聊天**　按姓名或账号找到同事，查看未读消息、已读状态和历史回复。在会话里发送文件，或新建一份可共同编辑的文档。
+- **订单附图**　手工录单可附最多 4 张图。通过智能采集或 AI 助手提交纸单图片转审时，保留对应原图供复核。
+- **一起用**　[聊天、协同编辑与核单步骤](docs/user-guide.md#collaboration) · [下载 2.2.0 源码](https://github.com/yanglei31537/ZhiXu-CRM/archive/refs/tags/v2.2.0.zip) · [Windows 本地版构建说明](docs/windows-delivery.md)
+
+## 2.1 · 从询价到回款
+
+**客户要多订五成，还要延长账期，这单怎么接？** 在报价详情点[接单推演](docs/growth/decision.md)。用当前库存、在途采购、授信和未结往来核算补货成本、预计毛利与未来 90 天资金。可保存个人方案，或委托数字员工复核并创建本人待办。试算不下单、不锁货、不改账。
+
+在「销售 → 经营中心」里，销售能先核库存和授信，再拿客户确认的报价转单。工作台会列出需要跟进的异常。查看[示例业务与十一项工具](docs/growth/README.md)。
+
+| 业务 | 入口 |
+| --- | --- |
+| 新客户找上门 | [线索公海](docs/growth/pool.md) · [经营提醒与派单](docs/growth/automation.md) · [销售预测和失单复盘](docs/growth/forecast.md) |
+| 确认能不能接单 | [接单核对与预占](docs/growth/orders.md) · [报价回签与版本差异](docs/growth/receipts.md) · [经营试算](docs/growth/simulator.md) |
+| 已成交客户 | [复购与包装换算](docs/growth/repeat.md) · [售后工单](docs/growth/cases.md) · [客户归并与撤销](docs/growth/merge.md) |
+| 从旧系统接入 | [来源模板、大 CSV 分包与对账](docs/growth/migration.md) |
+
+公司成员的权限编辑器可复制「销售开单」或「客户跟进」作为起点，需要管理员核对、保存和分配。新工具不要求接入外部模型。现有订单、发货、退货和账款仍从原业务页面办理。
+
+**从旧版本升级**　先备份数据库、附件和恢复所需配置，在隔离副本验证升级和恢复。确认所有员工连接同一套公司服务。本地独立版和公司服务器各自保存数据。
 
 ## 从哪里开始
 
@@ -13,7 +38,7 @@
 | 公司已有 Linux 服务器或云主机 | 按 [容器部署教程](docs/cloud-deployment.md) 配置私有数据库、持久存储和 HTTPS 入口 |
 | 管理员已经部署好了 | 看 [员工如何登录](docs/install.md#employee)。浏览器即可使用，也可选装桌面客户端 |
 
-**下载提示**　[官方仓库](https://github.com/yanglei131537-debug/ZhiXu-CRM) 的 [主分支源码 ZIP](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) 包含公司版源码和构建脚本。此版本未附带签名的 Windows 安装包，源码解压后找不到 `Install-System.exe` 属于正常情况。请勿在每台员工电脑上分别初始化数据库。
+**下载提示**　[官方仓库](https://github.com/yanglei31537/ZhiXu-CRM) 的 [主分支源码 ZIP](https://github.com/yanglei31537/ZhiXu-CRM/archive/refs/heads/main.zip) 包含公司版源码和构建脚本。源码 ZIP 不含 Windows 安装程序，请按部署教程构建。请勿在每台员工电脑上分别初始化数据库。
 
 **安全更新**　`v1.2.0` 已包含登录保护、Windows 网关超时和 [发布前安全检查](docs/security-checks.md)。旧标签与已安装的程序保持原样。正式部署请固定并记录验收通过的提交版本。
 

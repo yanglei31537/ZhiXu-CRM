@@ -67,7 +67,9 @@ test("session and tenant authorization are fail-closed", async () => {
 
 test("every private API is authenticated and every mutation checks its origin", async () => {
   const files = await routeFiles();
+  const publicReceipt = path.join("app", "api", "growth", "receipts", "respond", "route.ts");
   const publicRoutes = new Set([
+    publicReceipt,
     path.join("app", "api", "health", "route.ts"),
     path.join("app", "api", "ready", "route.ts"),
   ]);
@@ -204,6 +206,22 @@ test("every private API is authenticated and every mutation checks its origin", 
       assert.match(content, new RegExp(`import \\{ ${handler} \\} from ".+lib/historical-order-migration-http"`));
       assert.ok(content.includes(`return ${handler}(request, context)`));
       guardedContent += historicalGuard;
+    }
+    if (relative === publicReceipt) {
+      // Customers only hold the single-version receipt link. They have no employee session.
+      assert.deepEqual([...content.matchAll(/export async function (\w+)/g)].map(m => m[1]), ["POST"]);
+      const guards = ["requireMutationOrigin(request)", 'request.headers.has("origin")', "readBoundedJsonRequest(request, 8 * 1024)", "externalReceipt(await ensureDatabase(), body)"];
+      for (const [i, guard] of guards.entries()) {
+        assert.ok(content.indexOf(guard) >= 0 && (i === 0 || content.indexOf(guard) > content.indexOf(guards[i - 1])));
+      }
+      assert.match(content, /return noStore\(Response\.json\(await externalReceipt/);
+      const service = (await source("lib/quotation-receipt-service.ts")).split("export async function externalReceipt(")[1];
+      assert.match(service, /assertOnlyKeys\(body,/);
+      assert.match(service, /token_hash=\?.+bind\(digest\(token\)\)/);
+      assert.match(service, /await lockCurrent\(tx, ref\)/);
+      assert.match(service, /Number\(row\.last_id\) !== Number\(link\.id\)/);
+      assert.match(service, /state\(row, businessToday\(\)\) !== "issued"/);
+      assert.match(service, /checkedPublicSnapshot\(link\.snapshot_json, ref\.id, ref\.revision\)/);
     }
     if (!publicRoutes.has(relative)) {
       assert.match(guardedContent, authenticationMarkers, `${relative} must authenticate the request`);

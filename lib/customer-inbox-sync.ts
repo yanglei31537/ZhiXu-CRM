@@ -88,7 +88,7 @@ export async function syncInbox(db:Db,companyId:number, read=readInbox,summarize
   if(!cfg)return problem("当前未启用收件或已有同步任务，请稍后刷新。");
   const revision=Number(cfg.revision),actorId=Number(cfg.updated_by_user_id),username=String(cfg.username);
   let issue=cfgUnavailable;
-  let received=0, skipped=0;
+  let received=0, skipped=0, queued=0;
   try {
     if(!await adminActive(db,companyId,actorId)) {
       issue="原配置管理员已失去权限，收件已暂停，请管理员重新测试并启用。";
@@ -106,14 +106,15 @@ export async function syncInbox(db:Db,companyId:number, read=readInbox,summarize
       if(saved.status==="stored"){
         received++;
         if(Number(cfg.summary_enabled)===1 && saved.id)jobs.push({id:saved.id,subject:item.message.subject,text:item.message.text});
-      } else if(saved.status==="skipped") skipped++;
+      } else if(saved.status==="queued") queued++;
+      else if(saved.status==="skipped") skipped++;
     }
     const warning=changed?"邮箱索引已重建，本次起只接收此后的新邮件。请在原邮箱核对期间来信。":"";
     const saved=await db.prepare("UPDATE company_inbox_configs SET last_uid=?,uid_validity=?,last_sync_at=now(),last_error=?,last_received=?,last_skipped=?,sync_token='',sync_until=NULL WHERE company_id=? AND revision=? AND sync_token=? AND enabled=1 RETURNING company_id")
       .bind(changed?incoming.lastUid:Math.max(lastUid,incoming.lastUid),incoming.uidValidity,warning,received,skipped,companyId,revision,token).first();
     if(!saved)return problem(stale);
     if(jobs.length)void writeSummaries(db,companyId,revision,actorId,jobs,summarize).catch(()=>undefined);
-    return {ok:true,received,skipped,warning};
+    return {ok:true,received,skipped,queued,warning};
   } catch {
     await db.prepare("UPDATE company_inbox_configs SET sync_token='',sync_until=NULL,last_error=?,last_sync_at=now() WHERE company_id=? AND sync_token=? AND revision=?")
       .bind(issue,companyId,token,revision).run();

@@ -6,7 +6,7 @@ Run the web application and a separate PostgreSQL 17 instance on one computer. D
 
 ## 1. Create a private trial
 
-[Download the current source ZIP](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) and extract it. Open a clean terminal in the folder containing `docker-compose.yml` and `Dockerfile`. The initial build downloads container images, npm packages and Rust dependencies.
+[Download the current source ZIP](https://github.com/yanglei31537/ZhiXu-CRM/archive/refs/heads/main.zip) and extract it. Open a clean terminal in the folder containing `docker-compose.yml` and `Dockerfile`. The initial build downloads container images, npm packages and Rust dependencies.
 
 ```sh
 docker compose version

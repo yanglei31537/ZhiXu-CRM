@@ -2,7 +2,7 @@ import type { PostgresBindValue, PostgresDatabase } from "../db/postgres-compat"
 import { AuthError } from "./auth";
 import { businessToday } from "./business-date";
 import { assertOnlyKeys, enumValue, jsonRecordForResponse, protectDefinedCustomValues, optionalPositiveInteger, optionalText, positiveInteger, requiredText, safeAuditJson } from "./enterprise-api-security";
-import { CRM_ENTITIES, CRM_KINDS, CRM_STAGES, crmAmount, crmDate, validateCrmStageChange, type CrmEntity, type CrmStage } from "./crm-input";
+import { CRM_ENTITIES, CRM_KINDS, CRM_STAGES, LOSS_CATEGORIES, crmAmount, crmDate, validateCrmStageChange, type CrmEntity, type CrmStage } from "./crm-input";
 import { purchaseRequestFingerprint } from "./purchasing-input";
 
 type Db = PostgresDatabase;
@@ -18,7 +18,10 @@ const FIELDS = {
 
 const COMMON_JOIN = `LEFT JOIN customers c ON c.id=r.customer_id AND c.company_id=r.company_id JOIN users u ON u.id=r.owner_user_id`;
 function recordSelect(entity: CrmEntity) {
-  return `SELECT r.*${entity === "opportunity" ? ",r.expected_amount::text AS expected_amount" : ""},c.name AS customer_name,u.display_name AS owner_name${entity !== "contact" ? ",ct.name AS contact_name" : ""}${entity === "activity" ? ",o.title AS opportunity_title" : ""}
+  const poolState = entity === "opportunity" ? `,r.expected_amount::text AS expected_amount,
+    EXISTS(SELECT 1 FROM crm_pool_entries p WHERE p.company_id=r.company_id AND p.opportunity_id=r.id
+      AND p.retired_at IS NULL AND p.owner_user_id IS NULL) AS unclaimed` : "";
+  return `SELECT r.*${poolState},c.name AS customer_name,u.display_name AS owner_name${entity !== "contact" ? ",ct.name AS contact_name" : ""}${entity === "activity" ? ",o.title AS opportunity_title" : ""}
     FROM ${TABLES[entity]} r ${COMMON_JOIN}
     ${entity !== "contact" ? "LEFT JOIN crm_contacts ct ON ct.id=r.contact_id AND ct.company_id=r.company_id" : ""}
     ${entity === "activity" ? "LEFT JOIN crm_opportunities o ON o.id=r.opportunity_id AND o.company_id=r.company_id" : ""}`;
@@ -36,6 +39,9 @@ export async function getCrm(db: Db, companyId: number, actor: CrmActor, params:
   let where = "r.company_id=?";
   if (params.get("includeArchived") !== "1") where += " AND r.status='active'";
   if (params.get("mine") === "1") { where += " AND r.owner_user_id=?"; bindings.push(actor.id); }
+  if (params.get("mine") === "1" && entity === "opportunity") {
+    where += " AND NOT EXISTS (SELECT 1 FROM crm_pool_entries p WHERE p.company_id=r.company_id AND p.opportunity_id=r.id AND p.retired_at IS NULL AND p.owner_user_id IS NULL)";
+  }
   if (params.get("customerId")) { where += " AND r.customer_id=?"; bindings.push(positiveInteger(params.get("customerId"), "客户")); }
   if (entity === "opportunity" && params.get("stage")) { where += " AND r.stage=?"; bindings.push(enumValue(params.get("stage"), CRM_STAGES, "商机阶段")); }
   if (entity === "activity" && params.get("tasksOnly") === "1") where += " AND r.kind='task'";
@@ -112,7 +118,7 @@ export async function mutateCrm(db: Db, companyId: number, actor: CrmActor, body
   const action = enumValue(body.action, ["create", "update", "progress", "complete", "archive", "restore", "cancel"] as const, "CRM操作");
   const administrative = ["update", "archive", "restore", "cancel"].includes(action);
   if (administrative && !actor.canCorrect) throw new AuthError("更正、归档或恢复资料需要管理员权限", 403, "crm_correction_forbidden");
-  const allowed = action === "create" || action === "update" ? [...FIELDS[entity], "customValues"] : action === "progress" ? ["stage", "nextFollowUpDate"] : action === "complete" ? ["completionNote"] : [];
+  const allowed = action === "create" || action === "update" ? [...FIELDS[entity], "customValues"] : action === "progress" ? ["stage", "nextFollowUpDate", ...(body.stage === "lost" ? ["lossCategory"] : [])] : action === "complete" ? ["completionNote"] : [];
   assertOnlyKeys(body, [...BASE_KEYS, ...allowed]);
   if (action === "progress" && entity !== "opportunity") throw new AuthError("只有商机可以更新阶段", 400, "crm_action_invalid");
   if ((action === "complete" || action === "cancel") && entity !== "activity") throw new AuthError("只有跟进任务可以完成或取消", 400, "crm_action_invalid");
@@ -144,6 +150,14 @@ export async function mutateCrm(db: Db, companyId: number, actor: CrmActor, body
     if (existing?.status === "archived" && action !== "restore") throw new AuthError("已归档资料须先由管理员恢复", 409, "crm_archived");
     if (action === "restore" && existing?.status !== "archived") throw new AuthError("资料尚未归档", 409, "crm_not_archived");
     if (existing && !actor.canCorrect && Number(existing.owner_user_id) !== actor.id) throw new AuthError("只有负责人或管理员可以推进此资料", 403, "crm_owner_required");
+    if (entity === "opportunity" && existing && (action === "progress" ||
+        (action === "update" && body.ownerUserId != null && Number(body.ownerUserId) !== Number(existing.owner_user_id)))) {
+      const pooled = await transaction.prepare(`SELECT owner_user_id FROM crm_pool_entries
+        WHERE company_id=? AND opportunity_id=? AND retired_at IS NULL`).bind(companyId, Number(existing.id)).first<Row>();
+      if (pooled && (action === "update" || !pooled.owner_user_id)) {
+        throw new AuthError("请在线索池领取或指派此商机，再由负责人跟进", 409, "crm_pool_assignment_required");
+      }
+    }
     let next: Record<string, PostgresBindValue>;
     if (action === "create" || action === "update") {
       next = await validateFields(transaction, companyId, actor, entity, body, existing);
@@ -154,7 +168,14 @@ export async function mutateCrm(db: Db, companyId: number, actor: CrmActor, body
       const stage = enumValue(body.stage, CRM_STAGES, "商机阶段");
       try { validateCrmStageChange(String(existing!.stage) as CrmStage, stage, actor.canCorrect); }
       catch (error) { throw new AuthError((error as Error).message, 409, "crm_stage_transition_invalid"); }
-      next = { stage, stage_reason: reason, next_follow_up_date: dateInput(body.nextFollowUpDate, "下次跟进日期"),
+      // Reclassifying a loss keeps the original wording. The new explanation
+      // belongs to this revision and remains visible in the immutable history.
+      const reclassifying = stage === "lost" && existing!.stage === "lost";
+      const lossCategory = body.lossCategory !== undefined
+        ? enumValue(body.lossCategory, LOSS_CATEGORIES, "失单分类")
+        : reclassifying ? existing!.loss_category as string | null : null;
+      next = { stage, stage_reason: reclassifying ? String(existing!.stage_reason) : reason, loss_category: lossCategory,
+        next_follow_up_date: dateInput(body.nextFollowUpDate, "下次跟进日期"),
         closed_at: stage === "won" || stage === "lost" ? (existing!.stage === stage ? String(existing!.closed_at) : new Date().toISOString()) : null };
       if (stage === "won" || stage === "lost") next.next_follow_up_date = null;
     } else if (action === "complete" || action === "cancel") {
@@ -215,7 +236,9 @@ async function validateFields(db: Db, companyId: number, actor: CrmActor, entity
   const contactId = entity === "contact" ? null : optionalPositiveInteger(read("contactId", "contact_id", null), "联系人");
   const opportunityId = entity === "activity" ? optionalPositiveInteger(read("opportunityId", "opportunity_id", null), "关联商机") : null;
   if (opportunityId) {
-    const opportunity = await db.prepare("SELECT id,customer_id FROM crm_opportunities WHERE id=? AND company_id=? AND status='active' FOR SHARE").bind(opportunityId, companyId).first<Row>();
+    const opportunity = await db.prepare(`SELECT id,customer_id FROM crm_opportunities o WHERE id=? AND company_id=? AND status='active'
+      AND NOT EXISTS (SELECT 1 FROM crm_pool_entries p WHERE p.company_id=o.company_id AND p.opportunity_id=o.id
+        AND p.retired_at IS NULL AND p.owner_user_id IS NULL) FOR SHARE`).bind(opportunityId, companyId).first<Row>();
     if (!opportunity) throw new AuthError("关联商机不存在、已归档或不属于当前公司", 409, "crm_opportunity_invalid");
     const opportunityCustomer = nullableId(opportunity.customer_id);
     if (customerId && customerId !== opportunityCustomer) throw new AuthError("活动客户与商机客户不一致", 409, "crm_customer_mismatch");
@@ -278,8 +301,26 @@ async function preserveChange(db: Db, companyId: number, actor: CrmActor, entity
   await db.prepare(`INSERT INTO audit_logs (company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)`)
     .bind(companyId, actor.id, actor.displayName, action, `crm_${entity}`, String(saved.id), safeAuditJson({ reason, previousRevision: Number(before?.revision ?? 0),
       nextRevision: Number(saved.revision), changedFields: fields, previousStage: before?.stage, stage: saved.stage, previousOwnerUserId: before?.owner_user_id,
-      ownerUserId: saved.owner_user_id, previousCustomerId: before?.customer_id, customerId: saved.customer_id, revenuePosted: false })).run();
+      lossCategory: saved.loss_category, ownerUserId: saved.owner_user_id, previousCustomerId: before?.customer_id, customerId: saved.customer_id, revenuePosted: false })).run();
 }
+// Called in the same transaction as a pool assignment. A claim grants no right to
+// rewrite CRM fields. Only the current assignee of an active entry may be copied.
+export async function syncPoolOpportunityOwner(db: Db, companyId: number, actor: CrmActor, entryId: number) {
+  const before = await db.prepare(`SELECT o.*,o.expected_amount::text AS expected_amount,p.owner_user_id AS assignee
+    FROM crm_pool_entries p JOIN crm_opportunities o ON o.company_id=p.company_id AND o.id=p.opportunity_id
+    WHERE p.company_id=? AND p.id=? AND p.retired_at IS NULL AND p.owner_user_id IS NOT NULL
+      AND o.status='active' AND o.closed_at IS NULL FOR UPDATE OF o,p`).bind(companyId, entryId).first<Row>();
+  if (!before || (!actor.canCorrect && before.assignee !== actor.id)) {
+    throw new AuthError("商机归属已变化，请刷新后再试", 409, "crm_pool_assignment_conflict");
+  }
+  if (before.owner_user_id === before.assignee) return;
+  const saved = await db.prepare(`UPDATE crm_opportunities SET owner_user_id=?,revision=revision+1,updated_at=now()
+    WHERE company_id=? AND id=? AND revision=? RETURNING *,expected_amount::text AS expected_amount`)
+    .bind(Number(before.assignee), companyId, Number(before.id), Number(before.revision)).first<Row>();
+  if (!saved) throw new AuthError("商机已更新，请刷新后再试", 409, "crm_revision_conflict");
+  await preserveChange(db, companyId, actor, "opportunity", "update", "线索池变更负责人", before, saved, ["owner_user_id"]);
+}
+
 async function requireCustomer(db: Db, companyId: number, customerId: number) {
   const customer = await db.prepare("SELECT id FROM customers WHERE id=? AND company_id=? AND status!='archived' FOR SHARE").bind(customerId, companyId).first();
   if (!customer) throw new AuthError("客户不存在、已归档或不属于当前公司", 409, "crm_customer_invalid");
@@ -291,9 +332,11 @@ function mapRecord(entity: CrmEntity, row: Row) {
     ownerUserId: Number(row.owner_user_id), ownerName: String(row.owner_name ?? ""), status: String(row.status), createdAt: String(row.created_at), updatedAt: String(row.updated_at) };
   if (entity === "contact") return { ...common, name: String(row.name), jobTitle: String(row.job_title), phone: String(row.phone), email: String(row.email), notes: String(row.notes) };
   const linked = { ...common, contactId: nullableId(row.contact_id), contactName: String(row.contact_name ?? "") };
-  if (entity === "opportunity") return { ...linked, title: String(row.title), prospectName: String(row.prospect_name), source: String(row.source), expectedAmount: String(row.expected_amount),
+  if (entity === "opportunity") return { ...linked, unclaimed: row.unclaimed === true, ownerName: row.unclaimed ? "公海待领取" : linked.ownerName,
+    title: String(row.title), prospectName: String(row.prospect_name), source: String(row.source), expectedAmount: String(row.expected_amount),
     expectedCloseDate: row.expected_close_date == null ? null : String(row.expected_close_date), nextFollowUpDate: row.next_follow_up_date == null ? null : String(row.next_follow_up_date),
-    stage: String(row.stage), stageReason: String(row.stage_reason), notes: String(row.notes), closedAt: row.closed_at == null ? null : String(row.closed_at) };
+    stage: String(row.stage), stageReason: String(row.stage_reason), lossCategory: row.loss_category == null ? null : String(row.loss_category),
+    notes: String(row.notes), closedAt: row.closed_at == null ? null : String(row.closed_at) };
   return { ...linked, opportunityId: nullableId(row.opportunity_id), opportunityTitle: String(row.opportunity_title ?? ""), kind: String(row.kind), subject: String(row.subject), content: String(row.content),
     occurredDate: String(row.occurred_date), dueDate: row.due_date == null ? null : String(row.due_date), taskStatus: String(row.task_status), completionNote: String(row.completion_note),
     completedAt: row.completed_at == null ? null : String(row.completed_at) };

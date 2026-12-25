@@ -24,15 +24,44 @@ type Conflict = {
   tax_exists: boolean;
 };
 
+// A new source can have thousands of rows before ANALYZE sees its first one.
+// Filter each unique key set once, BEFORE joining the batch. Otherwise a bad
+// estimate can rescan every source link and alias for every input. Bind the
+// keys directly so a scan can also use a hashed IN list with stale statistics.
+function productConflictSql(size: number) {
+  const placeholders = Array(size).fill("?").join(",");
+  return `WITH scope AS NOT MATERIALIZED (SELECT ?::integer AS company_id, ?::text AS source_provider),
+    inputs AS (
+      SELECT * FROM jsonb_to_recordset(?::jsonb) AS i(record_id integer, code text, external_key text)
+    ), links AS MATERIALIZED (
+      SELECT upper(btrim(l.external_key)) AS external_key, l.local_entity_id
+      FROM migration_entity_links l CROSS JOIN scope i
+      WHERE l.company_id=i.company_id AND lower(btrim(l.source_provider))=i.source_provider
+        AND l.entity_type=? AND upper(btrim(l.external_key)) IN (${placeholders})
+    ), aliases AS MATERIALIZED (
+      SELECT upper(btrim(a.external_code)) AS external_key, a.product_id
+      FROM product_external_codes a CROSS JOIN scope i
+      WHERE a.company_id=i.company_id AND lower(btrim(a.source_system))=i.source_provider
+        AND upper(btrim(a.external_code)) IN (${placeholders})
+    ), codes AS MATERIALIZED (
+      SELECT upper(btrim(m.code)) AS code FROM products m CROSS JOIN scope i
+      WHERE m.company_id=i.company_id AND upper(btrim(m.code)) IN (${placeholders})
+    )
+    SELECT i.record_id, m.code IS NOT NULL AS code_exists, l.local_entity_id AS link_target,
+      a.product_id AS alias_target, false AS tax_exists
+    FROM inputs i
+    LEFT JOIN links l ON l.external_key=i.external_key
+    LEFT JOIN aliases a ON a.external_key=i.external_key
+    LEFT JOIN codes m ON m.code=i.code`;
+}
+
 // Only table/column names from the fixed master allowlist are interpolated.
 // Group by input row to keep the old EXISTS behavior when legacy customer
-// codes differ only by case or whitespace. Link and product alias keys are
-// unique within (company, provider, entity), so MAX retains their sole ID.
-function conflictSql(entity: MasterType) {
+// codes differ only by case or whitespace.
+function conflictSql(entity: Exclude<MasterType, "product">) {
   const table = TABLES[entity];
   const column = entity === "employee" ? "employee_code" : "code";
   const scoped = entity === "customer_org_unit";
-  const product = entity === "product";
   const taxable = entity === "customer" || entity === "supplier";
   return `WITH inputs AS (
       SELECT i.*, ?::integer AS company_id, ?::text AS source_provider
@@ -40,7 +69,7 @@ function conflictSql(entity: MasterType) {
     )
     SELECT i.record_id, bool_or(m.id IS NOT NULL) AS code_exists,
       max(l.local_entity_id) AS link_target,
-      ${product ? "max(a.product_id)" : "NULL::integer"} AS alias_target,
+      NULL::integer AS alias_target,
       ${taxable ? "bool_or(t.id IS NOT NULL)" : "false"} AS tax_exists
     FROM inputs i
     ${scoped ? "LEFT JOIN customers c ON c.company_id=i.company_id AND upper(btrim(c.code))=i.customer_code" : ""}
@@ -48,8 +77,6 @@ function conflictSql(entity: MasterType) {
       ${scoped ? "AND m.customer_id=c.id" : ""}
     LEFT JOIN migration_entity_links l ON l.company_id=i.company_id AND lower(btrim(l.source_provider))=i.source_provider
       AND l.entity_type=? AND upper(btrim(l.external_key))=i.external_key
-    ${product ? `LEFT JOIN product_external_codes a ON a.company_id=i.company_id
-      AND lower(btrim(a.source_system))=i.source_provider AND upper(btrim(a.external_code))=i.external_key` : ""}
     ${taxable ? `LEFT JOIN ${table} t ON t.company_id=i.company_id AND upper(btrim(t.tax_number))=i.tax_number` : ""}
     GROUP BY i.record_id`;
 }
@@ -65,7 +92,7 @@ export async function migrationConflicts(db: PostgresDatabase, companyId: number
   }
   const conflicts = new Map<number, Conflict>();
   for (const [entity, records] of groups) {
-    const statement = db.prepare(conflictSql(entity));
+    const statement = entity === "product" ? null : db.prepare(conflictSql(entity));
     for (let offset = 0; offset < records.length; offset += BATCH_SIZE) {
       const batch = records.slice(offset, offset + BATCH_SIZE).map(p => ({
         record_id: p.id,
@@ -75,7 +102,11 @@ export async function migrationConflicts(db: PostgresDatabase, companyId: number
         tax_number: (entity === "customer" || entity === "supplier") && p.decision === "create" && p.normalized.taxNumber
           ? key(p.normalized.taxNumber) : null,
       }));
-      const rows = await statement.bind(companyId, provider(project), JSON.stringify(batch), entity).all<Conflict>();
+      const args = [companyId, provider(project), JSON.stringify(batch), entity] as const;
+      const external = statement ? [] : batch.map(r => r.external_key);
+      const query = statement ? statement.bind(...args)
+        : db.prepare(productConflictSql(batch.length)).bind(...args, ...external, ...external, ...batch.map(r => r.code));
+      const rows = await query.all<Conflict>();
       for (const row of rows.results) conflicts.set(Number(row.record_id), row);
       if (batch.some(r => !conflicts.has(r.record_id))) throw new Error("迁移校验结果不完整，请重试");
     }

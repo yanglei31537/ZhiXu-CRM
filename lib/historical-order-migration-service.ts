@@ -130,6 +130,14 @@ async function load(db: Db, companyId: number, projectId: string, policy: Policy
   return { project, records, groups, issues, protectedCustom, partitionLines };
 }
 
+// The repeat importer already owns a transaction and stages at most 20 complete
+// source orders. Reuse the same locked preview without restarting the snapshot.
+export async function previewHistoricalMigrationBatch(tx: Db, companyId: number, projectId: string) {
+  const loaded = await load(tx, companyId, projectId, { currency: "CNY", priceBasis: "tax_inclusive" }, true);
+  if (!loaded.groups.length || loaded.groups.length > capabilities.maxCommitGroups) throw fault("归档批次必须包含 1 至 20 张完整原单");
+  return loaded.groups.map(entry => entry.group);
+}
+
 export async function getHistoricalOrderMigration(db: Db, companyId: number, projectId: string, params: URLSearchParams): Promise<HistoricalMigrationListing> {
   const allowed = new Set(["companyId", "page", "pageSize", "state", "externalOrderKey", "currency", "priceBasis"]);
   for (const k of params.keys()) if (!allowed.has(k) || params.getAll(k).length !== 1) throw fault("历史订单筛选参数无效或重复");

@@ -47,13 +47,13 @@ export function isAllowedNavigation(value, serverUrl) {
   } catch { return false; }
 }
 
-export function safeWindowBounds(workArea, offset = 0) {
-  const width = Math.max(1, Math.min(1360, Math.floor(workArea.width)));
-  const height = Math.max(1, Math.min(860, Math.floor(workArea.height)));
+export function safeWindowBounds(workArea, offset = 0, size = { width: 1360, height: 860, minWidth: 640 }) {
+  const width = Math.max(1, Math.min(size.width, Math.floor(workArea.width)));
+  const height = Math.max(1, Math.min(size.height, Math.floor(workArea.height)));
   return {
     x: Math.round(workArea.x + Math.min(Math.max(0, (workArea.width - width) / 2 + offset), workArea.width - width)),
     y: Math.round(workArea.y + Math.min(Math.max(0, (workArea.height - height) / 2 + offset), workArea.height - height)),
-    width, height, minWidth: Math.min(640, width), minHeight: Math.min(480, height),
+    width, height, minWidth: Math.min(size.minWidth, width), minHeight: Math.min(480, height),
   };
 }
 
@@ -70,11 +70,11 @@ export function assistantWindowBounds(workArea) {
 }
 
 const titles = Object.freeze({
-  assistant: 'AI 助手',
+  assistant: 'AI 助手', chat: '内部聊天',
   dashboard: '工作台', orders: '订单管理', customers: '客户档案', organization: '组织架构',
   'hr-departments': '部门档案', 'hr-employees': '员工档案', 'hr-permissions': '权限待确认',
   purchasing: '采购管理', 'purchase-receipts': '采购收货', 'sales-fulfillment': '销售发货',
-  'sales-reservations': '销售库存预占', 'settlement-receivables': '应收管理',
+  growth: '经营中心', 'sales-reservations': '销售库存预占', 'settlement-receivables': '应收管理',
   'settlement-payables': '应付管理', 'settlement-payments': '收付款记录', 'cash-accounts': '资金账户', 'cash-ledger': '资金流水',
   inventory: '库存管理', 'inventory-documents': '库存单据', 'inventory-opening': '库存期初',
   'inventory-transfers': '仓库调拨', 'inventory-stocktakes': '仓库盘点', 'warehouse-locations': '仓储位置',
@@ -140,7 +140,9 @@ export function createDesktopWindowManager({ BrowserWindow, screen, dialog, serv
   }
   function create(url, scope = null, target = null, key = null) {
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-    const bounds = target?.module === 'assistant' ? assistantWindowBounds(area) : safeWindowBounds(area, business.size % 6 * 18);
+    const bounds = target?.module === 'assistant' ? assistantWindowBounds(area)
+      : target?.module === 'chat' ? safeWindowBounds(area, 0, protocol.CHAT_WINDOW_SIZE)
+      : safeWindowBounds(area, business.size % 6 * 18);
     const win = new BrowserWindow({
       ...bounds, title: target ? `智序 · ${titles[target.module] || '业务窗口'}` : '智序',
       show: false, backgroundColor: '#f7f7f5', autoHideMenuBar: true,

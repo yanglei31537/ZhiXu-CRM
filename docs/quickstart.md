@@ -6,7 +6,7 @@
 
 ## 1. 准备独立环境
 
-[下载主分支源码](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) 并解压。进入包含 `docker-compose.yml` 和 `Dockerfile` 的目录。首次构建需要下载容器镜像、npm 包和 Rust 依赖。建议使用仍受支持的 Docker Engine 28 或更高版本，参阅 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
+[下载主分支源码](https://github.com/yanglei31537/ZhiXu-CRM/archive/refs/heads/main.zip) 并解压。进入包含 `docker-compose.yml` 和 `Dockerfile` 的目录。首次构建需要下载容器镜像、npm 包和 Rust 依赖。建议使用仍受支持的 Docker Engine 28 或更高版本，参阅 [Docker 端口发布说明](https://docs.docker.com/engine/network/port-publishing/)。
 
 ```sh
 docker compose version

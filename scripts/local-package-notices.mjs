@@ -22,6 +22,11 @@ const notices = [
   'Locally deployed runtime updates are supplied with application updates; they do not change system-wide runtime installations.',
 ];
 const seen = new Set(), missing = [];
+const nextVersion = JSON.parse(await readFile(path.join(web, 'node_modules/next/package.json'), 'utf8')).version;
+const supplement = nextVersion === '16.4.5'
+  ? await readFile(path.join(root, 'docs/next-bundled-notices.txt'), 'utf8') : '';
+const covered = new Set(['@next/font', 'babel-packages', 'constants-browserify', 'data-uri-to-buffer',
+  'http-proxy-agent', 'https-proxy-agent', 'unistore']);
 for (const file of await find(web)) {
   const pkg = JSON.parse(await readFile(file, 'utf8'));
   if (!pkg.name || pkg.name === 'zhixu-enterprise-management') continue;
@@ -53,8 +58,13 @@ for (const file of await find(web)) {
   }
   if (!texts.length && pkg.name === 'client-only') texts = [await readFile(path.join(root, 'node_modules/react/LICENSE'), 'utf8')];
   if (!texts.length && pkg.license === 'CC0-1.0') texts = ['CC0 1.0 Universal. Public-domain dedication: https://creativecommons.org/publicdomain/zero/1.0/legalcode'];
+  if (!texts.length && supplement && covered.has(pkg.name) &&
+      relative.split(path.sep).join('/') === 'node_modules/next/dist/compiled/' + pkg.name) {
+    texts.push('See the supplementary Next.js ' + nextVersion + ' notices at the end of this file.');
+  }
   if (!texts.length) missing.push({ name: id, license: pkg.license || 'not specified', path: relative });
   notices.push(`\n${'='.repeat(72)}\n${id}\nAuthor: ${typeof pkg.author === 'string' ? pkg.author : JSON.stringify(pkg.author || '')}\nLicense: ${typeof pkg.license === 'string' ? pkg.license : JSON.stringify(pkg.license || '')}\n${texts.join('\n\n')}`);
 }
+if (supplement) notices.push(supplement);
 await writeFile(path.join(resources, 'THIRD-PARTY-NOTICES.txt'), notices.join('\n\n'), 'utf8');
 console.log(JSON.stringify({ packages: seen.size, missingLicenseFiles: missing }));

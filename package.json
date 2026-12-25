@@ -1,6 +1,6 @@
 {
   "name": "zhixu-enterprise-management",
-  "version": "1.2.0",
+  "version": "2.2.0",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
@@ -13,6 +13,7 @@
     "dev": "next dev --hostname 0.0.0.0",
     "build": "node scripts/build-data-engine.mjs --optional && next build && node scripts/prepare-standalone.mjs",
     "build:rust": "node scripts/build-data-engine.mjs",
+    "test:growth": "node scripts/validate-growth.mjs",
     "test:rust": "npm run build:rust && cargo test --locked --manifest-path native/zhixu-data/Cargo.toml && node --test tests/migration-data-engine.test.mjs",
     "start": "node .next/standalone/server.js",
     "test": "npm run build && node --experimental-strip-types --test tests/*.test.mjs",
@@ -38,7 +39,8 @@
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "saxes": "5.0.1",
-    "sharp": "0.35.5"
+    "sharp": "0.35.5",
+    "yjs": "13.6.33"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.2.1",

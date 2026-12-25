@@ -3,10 +3,11 @@ import { requireCompanyPermission, requireMutationOrigin, requireUser } from "..
 import { normalizeHistoricalOrderDate } from "../../../../lib/business-date";
 import { loadOrgUnitPath } from "../../../../lib/customer-organization";
 import { bankAccountForResponse } from "../../../../lib/secrets";
-import { OrderCorrectionInputError, orderCorrectionScaled as correctionScaled, orderCorrectionDecimal as correctionDecimal, orderCorrectionTaxSplit as correctionTaxSplit, orderCorrectionTotals } from "../../../../lib/order-correction-math";
+import { OrderCorrectionInputError, orderCorrectionScaled as correctionScaled, orderCorrectionDecimal as correctionDecimal, orderCorrectionFixed, orderCorrectionTaxSplit as correctionTaxSplit, orderCorrectionTotals } from "../../../../lib/order-correction-math";
 import { getOrderMigrationProvenance } from "../../../../lib/order-migration-provenance";
 import { compactOrderAuditDetail, loadOrderAuditSummaries } from "../../../../lib/order-item-history";
 import { assertOrderReservationEditable } from "../../../../lib/sales-reservation-order-guard";
+import { customerCreditPolicy, enforceOrderCredit, lockCreditLedger } from "../../../../lib/order-credit";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -158,8 +159,16 @@ export async function PUT(request: Request, context: RouteContext) {
     if (requiresInvoiceReconciliation && payload.confirmInvoiceReconciliation !== true) {
       return Response.json({ error: "该订单已经开票。修改金额或税率前必须确认后续通过红冲/重开发票完成票单核对。", code: "invoice_reconciliation_required" }, { status: 409 });
     }
+    const originalCredit = existing.migration_mode === "live" && customerId === Number(existing.customer_id) && ["stored","completed"].includes(String(existing.status))
+      ? correctionScaled(existing.amount_including_tax,2,"原含税金额") : BigInt(0);
+    const creditIncrease = existing.migration_mode === "live" && ["stored","completed"].includes(status)
+      ? correctionScaled(amountIncludingTax,2,"含税金额") - originalCredit : BigInt(0);
     const outcome = await db.transaction(async transaction => {
       await transaction.prepare("SELECT pg_advisory_xact_lock(hashtext('zhixu-inventory-adjust-v1'),?)").bind(companyId).run();
+      // Preserve settlement's lock order (ledger before the source order).
+      if (creditIncrease > BigInt(0) && (await customerCreditPolicy(transaction,companyId,customerId,"edit")).enabled) {
+        await lockCreditLedger(transaction,companyId);
+      }
       const locked = await transaction.prepare("SELECT status,payment_status FROM orders WHERE id=? AND company_id=? FOR UPDATE")
         .bind(id, companyId).first<{ status: string; payment_status: string }>();
       if (!locked) return "missing" as const;
@@ -216,12 +225,16 @@ export async function PUT(request: Request, context: RouteContext) {
         if (duplicate) return "duplicate" as const;
       }
       const nextInvoiceStatus = currentRequiresInvoiceReconciliation ? "reconciliation_required" : versionRow.invoice_status;
+      if (creditIncrease > BigInt(0)) {
+        await enforceOrderCredit(transaction, {companyId,customerId,actorId:auth.user.id,
+          channel:"correction",amount:orderCorrectionFixed(creditIncrease,2)},id,auth.user.displayName,[]);
+      }
       const updated = await transaction.prepare(`UPDATE orders SET customer_group_id=?,customer_id=?,org_unit_id=?,customer_order_number=?,order_date=?,
         amount_excluding_tax=?,tax_amount=?,amount_including_tax=?,tax_rate=?,status=?,payment_status=?,
         invoice_status=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=? AND revision=? RETURNING revision`)
         .bind(customerGroupId, customerId, orgUnitId, customerOrderNumber || null, orderDate, amountExcludingTax, taxAmount, amountIncludingTax, taxRate, status, paymentStatus, nextInvoiceStatus, id, companyId, expectedRevision)
         .first<{ revision: number }>();
-      if (!updated) return "conflict" as const;
+      if (!updated) throw new OrderCorrectionInputError("订单版本变化，请刷新重试",409);
       if (itemsChanged) {
         const previousItems = new Map(beforeItems.map(item => [item.id, item]));
         for (const item of afterItems) {

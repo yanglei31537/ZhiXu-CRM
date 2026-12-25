@@ -45,6 +45,11 @@ export async function createPreviewSnapshot(repoRoot, runId) {
   };
   try {
     for (const name of [...PREVIEW_DIRECTORIES, ...PREVIEW_CONFIG_FILES]) await copySource(resolve(canonicalRepo, name), resolve(snapshotRoot, name));
+    // This PostCSS plugin is part of the application. Do not copy unrelated deployment scripts.
+    const sourceScripts = resolve(canonicalRepo, "scripts");
+    if ((await lstat(sourceScripts)).isSymbolicLink()) throw new Error("Refusing source reparse point: scripts");
+    await mkdir(resolve(snapshotRoot, "scripts"));
+    await copySource(resolve(sourceScripts, "postcss-zhixu-screen.cjs"), resolve(snapshotRoot, "scripts/postcss-zhixu-screen.cjs"));
     const nextConfigPath = resolve(snapshotRoot, "next.config.ts"), originalConfig = await readFile(nextConfigPath, "utf8");
     if (!originalConfig.includes("export default nextConfig;")) throw new Error("Unexpected Next config export; preview isolation must be reviewed");
     await writeFile(nextConfigPath, originalConfig.replace("export default nextConfig;", `export default {

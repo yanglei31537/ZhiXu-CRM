@@ -6,7 +6,8 @@ import { extractOrder, type OrderExtraction, type OrderExtractionRow } from "./o
 import { reconcileExtractionRows } from "./order-extraction-reconcile";
 import { getObjectStorage, type ObjectStorage } from "./storage";
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "./auth";
-import { extractionForResponse, protectExtractionBankAccount } from "./secrets";
+import { encryptSecret, extractionForResponse, protectExtractionBankAccount } from "./secrets";
+import { normalizeImage, ImageInputError } from "./safe-image";
 
 const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "application/pdf"]);
 
@@ -48,8 +49,11 @@ export async function processIntake(request: Request, onStored?: (db: IntakeData
     const reviewId = createId("RV");
     const safeName = file.name.replace(/[^\p{L}\p{N}._-]+/gu, "_").slice(-120);
     objectKey = `companies/${companyId}/orders/${new Date().toISOString().slice(0, 10)}/${documentId}-${safeName}`;
+    const original = await file.arrayBuffer();
+    const preview = file.type === "application/pdf" ? null
+      : await encryptSecret((await normalizeImage(new Uint8Array(original), file.type, "paper")).toString("base64"));
     storage = getObjectStorage();
-    await storage.put(objectKey, await file.arrayBuffer(), {
+    await storage.put(objectKey, original, {
       contentType: file.type,
       originalName: file.name,
       metadata: { documentId },
@@ -108,6 +112,10 @@ export async function processIntake(request: Request, onStored?: (db: IntakeData
     await requireCompanyPermission(request, companyId, "intake.create");
     await db.transaction(async tx => {
       await tx.batch(writes);
+      if (preview) {
+        await tx.prepare("INSERT INTO capture_images(company_id,document_id,actor_id,origin,preview_encrypted) VALUES (?,?,?,?,?)")
+          .bind(companyId,documentId,auth.user.id,onStored ? "ai_assistant" : "intake",preview).run();
+      }
       if (fields) await storeBusinessFields(tx,companyId,"intake_review",reviewId,fields);
       if (onStored) await onStored(tx, { documentId, reviewId, provider, riskCount, extraction });
     });
@@ -123,6 +131,7 @@ export async function processIntake(request: Request, onStored?: (db: IntakeData
     }, { status: 201 });
   } catch (error) {
     await cleanupFile(storage, objectKey);
+    if (error instanceof ImageInputError) return Response.json({error:error.message}, {status:error.status});
     return jsonError(error);
   }
 }

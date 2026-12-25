@@ -17,6 +17,19 @@ test('assistant deep links carry scoped module and reply identifiers, never prom
     assert.equal(validateDesktopWindowTarget({ ...target, ...change }), null);
   }
 });
+test('chat links contain only the module and the account/company scope', () => {
+  const target = { module: 'chat' }, scope = { companyId: 6, userId: 8 };
+  const url = new URL(buildDesktopWindowUrl('http://localhost:3001/?draft=test#/orders', { ...scope, target }));
+  assert.equal(url.hash, '#/chat');
+  assert.deepEqual(readDesktopWindowTarget(url.search, url.hash), target);
+  assert.deepEqual(readDesktopWindowContext(url.search), scope);
+  assert.equal(url.searchParams.has('draft'), false);
+  assert.equal(readDesktopWindowTarget(url.search, '#/assistant'), null);
+  for (const extra of [{ id: 3 }, { peerId: 5 }, { userName: 'name' }, { text: 'message' }, { file: 'file' }, { sourceModule: 'crm' }]) {
+    assert.equal(validateDesktopWindowTarget({ ...target, ...extra }), null);
+  }
+  assert.equal(validateDesktopWindowTarget({ module: 'assistant', sourceModule: 'chat' }), null);
+});
 test('source pair and entity are validated without interpreting IDs as permissions', () => {
   const target = { module:'settlement-receivables', sourceType:'sales_order', sourceId:42 };
   assert.deepEqual(validateDesktopWindowTarget(target), target);

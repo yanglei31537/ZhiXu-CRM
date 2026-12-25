@@ -7,6 +7,7 @@ import { parseOrderCreateRequest, recordOrderCreate, replayOrderCreate } from ".
 import { loadSalesFields, prepareSalesFields } from "./sales-field-store";
 import { parseSalesOrderLines, sumSalesOrderLines, type SalesOrderLine } from "./sales-order-lines";
 import { mutateSettlements } from "./settlement-service";
+import { enforceOrderCredit } from "./order-credit";
 
 type Actor = { id: number; displayName: string };
 type Source = "ai_assistant";
@@ -143,6 +144,8 @@ export async function commitPreparedSalesOrder(
   const result = await transaction.prepare(`INSERT INTO orders (company_id,order_number,customer_group_id,customer_id,org_unit_id,customer_order_number,order_date,amount_excluding_tax,tax_amount,amount_including_tax,tax_rate,status,invoice_status,payment_status,custom_values,sales_field_rules)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,'stored','pending','unpaid',?::jsonb,?::jsonb) RETURNING id,revision,amount_including_tax::text AS gross`).bind(companyId, orderNumber, customer.customer_group_id, customerId, orgUnitId, customerOrderNumber || null, orderDate, amountExcludingTax, taxAmount, amountIncludingTax, taxRate,orderFields.encrypted,orderFields.rules).first<{ id:number; revision:number; gross:string }>();
   if (!result) throw new Error("订单创建失败");
+  await enforceOrderCredit(transaction, { companyId, customerId, actorId, amount: result.gross,
+    channel: source === "ai_assistant" ? "ai" : "manual" }, result.id, actor.displayName);
   const createdItems: Array<SalesOrderLine & { id: number; lineNumber: number }> = [];
   for (const [index, item] of items.entries()) {
     const entry = (payload.items as Record<string,unknown>[])[index];

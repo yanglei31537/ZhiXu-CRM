@@ -1,0 +1,69 @@
+.panel, .preview, .box, .stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  color: #273344;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.panel { gap: 16px; }
+.preview, .box {
+  box-sizing: border-box;
+  background: #fff;
+  border: 1px solid #dce2e8;
+  border-radius: 3px;
+  padding: 12px;
+}
+.preview { background: #f8fafb; }
+.wrap { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; min-width: 0; }
+.wrap > * { min-width: 0; max-width: 100%; }
+.wrap label { display: grid; gap: 3px; color: #455366; font-size: 13px; flex: 0 1 150px; }
+.wrap .grow { flex: 1 1 195px; }
+.wrap input, .wrap select, .panel button, .preview button {
+  padding: 5px 10px;
+  min-height: 34px;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 14px;
+  min-width: 0;
+  max-width: 100%;
+  background: #fff;
+  border-radius: 3px;
+  border: 1px solid #cbd4de;
+  color: #273344;
+}
+.wrap input, .wrap select { width: 100%; }
+.panel button, .preview button, .panel summary, .preview summary { cursor: pointer; }
+.panel button:hover, .preview button:hover { border-color: #d3431d; color: #a43619; }
+.panel button:disabled, .preview button:disabled { opacity: .6; cursor: default; }
+.panel button.primary, .preview button.primary { background: #c9441e; border-color: #c9441e; color: white; }
+.panel summary, .preview summary { font-weight: 600; }
+.panel summary + *, .preview summary + * { margin-top: 10px; }
+.panel small, .preview small { display: block; font-size: 13px; color: #536276; }
+.panel .good, .preview .good { color: #116047; }
+.panel .bad, .preview .bad { color: #b53216; }
+.metrics { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,150px),1fr)); }
+.metrics span { font-size: 13px; color: #536276; }
+.metrics b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; color: #243244; }
+.scroll { max-width: 100%; min-width: 0; overflow: auto; max-height: 360px; }
+.scroll table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: 14px; line-height: 1.5; }
+.scroll th, .scroll td {
+  padding: 8px 10px;
+  text-align: left;
+  white-space: normal;
+  vertical-align: top;
+  border-bottom: 1px solid #dce2e8;
+  min-width: 68px;
+  max-width: 260px;
+}
+.scroll th { position: sticky; top: 0; background: #edf1f5; font-weight: 600; }
+@media (max-width: 540px) {
+  .wrap label { flex-grow: 1; }
+  .preview, .box { padding: 8px; }
+}
+
+.check { display: flex; align-items: center; gap: 7px; margin: 8px 0; font-size: 14px; color: #243244; }
+.check input[type="checkbox"] { width: 16px; height: 16px; flex: none; margin: 0; accent-color: #c9441e; }

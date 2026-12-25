@@ -9,7 +9,7 @@ import * as finance from '../lib/finance-workspace-navigation.ts';
 
 const source = await readFile(new URL('../app/page.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const functionNames = ['SecureApplication', 'AssistantDocument', 'Home', 'normalizeSession', 'desktopSessionProblem', 'notifyDesktopSessionChanged', 'isSectionAllowed', 'firstAllowedSection', 'navigationDomainForSection'];
+const functionNames = ['SecureApplication', 'AssistantDocument', 'ChatDocument', 'Home', 'normalizeSession', 'desktopSessionProblem', 'notifyDesktopSessionChanged', 'isSectionAllowed', 'firstAllowedSection', 'navigationDomainForSection'];
 const functions = ast.statements.filter(node => ts.isFunctionDeclaration(node) && functionNames.includes(node.name?.text));
 assert.equal(functions.length, functionNames.length);
 const constants = ast.statements.filter(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(item => ['navGroups', 'navItems', 'DESKTOP_SESSION_CHANNEL', 'DESKTOP_SESSION_SIGNAL'].includes(item.name.getText(ast))));
@@ -261,6 +261,39 @@ test('Home ignores remembered company and binds a child to its validated company
   const h = harness({ component: 'Home', standalone: true, fetcher: async () => ok(fixture) }); h.sessionStorage.setItem('zhixu-company-id', '6');
   const tree = await mount(h); assert.equal(find(tree, 'BackendProvider').props.companyId, 5);
   assert.equal(find(tree, 'AccessProvider').props.value.company.id, 5); assert.equal(nodes(tree).find(node => node.type === h.exports.SecureApplication).props.standalone, true); h.unmount();
+});
+
+test('chat entry and full-window chat use the signed-in employee name and the native title bar', async () => {
+  const root = harness(), chat = harness({ component: 'ChatDocument' });
+  const entry = find(await mount(root), 'CompanyChat').props;
+  const full = find(await mount(chat), 'CompanyChat').props;
+  assert.equal(entry.standalone, undefined); assert.equal(full.standalone, true);
+  for (const props of [entry, full]) assert.deepEqual([props.companyId, props.userId, props.userName], [5, 9, '测试员']);
+  assert.equal(chat.document.title, '内部聊天 · 合成 · 智序');
+  root.unmount(); chat.unmount();
+});
+
+test('chat child does not mount other business modules and closes on sign-out', async () => {
+  const url = protocol.buildDesktopWindowUrl('http://localhost:3001/', { companyId: 5, userId: 9, target: { module: 'chat' } });
+  for (const session of [sessionFixture(7), sessionFixture(9, 4)]) {
+    const stale = harness({ component: 'Home', url, fetcher: async () => ok(session) });
+    const tree = await mount(stale);
+    assert.ok(!nodes(tree).some(n => n.type === stale.exports.ChatDocument));
+    assert.match(words(tree), /此独立窗口暂不可用/);
+    stale.unmount();
+  }
+  let signedIn = true, closed = false;
+  const h = harness({ component: 'Home', url, fetcher: async () => signedIn ? ok(sessionFixture()) : { ...ok({}), status: 401 } });
+  h.window.close = () => { closed = true; };
+  const tree = await mount(h);
+  find(tree, h.exports.ChatDocument);
+  assert.ok(!nodes(tree).some(n => n.type === 'BackendProvider' || n.type === h.exports.AssistantDocument));
+  signedIn = false;
+  h.window.dispatchEvent(new Event('zhixu:desktop-session-changed'));
+  assert.ok(!nodes(h.draw()).some(n => n.type === h.exports.ChatDocument));
+  h.effects(); h.timers(); await tick(); h.draw(); h.effects();
+  assert.equal(closed, true);
+  h.unmount();
 });
 
 test('assistant child renders without the business dashboard and clears on sign-out', async () => {

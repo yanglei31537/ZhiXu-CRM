@@ -61,7 +61,10 @@ test("order request receipts commit with order writes under a tenant-scoped lock
   const service = await readFile(new URL("../lib/order-create.ts", import.meta.url), "utf8");
   const helper = await readFile(new URL("../lib/order-create-idempotency.ts", import.meta.url), "utf8");
   const migration = await readFile(new URL("../drizzle-postgres/0043_order_create_idempotency.sql", import.meta.url), "utf8");
-  assert.match(route, /db\.transaction\(async transaction => commitPreparedSalesOrder\(transaction, order\)\)/);
+  assert.match(route, /db\.transaction\(async transaction => \{\s*const receipt = await commitPreparedSalesOrder\(transaction, order\);\s*if \(!receipt\.replayed && evidence\.length\) await saveEvidence\(transaction, companyId, receipt\.order\.id, evidence\);\s*return receipt;\s*\}\)/);
+  const id = { companyId: 1, requestId: "evidence-001" };
+  assert.notEqual(parseOrderCreateRequest({ ...id, evidence: {note:"甲"} }).requestHash,
+    parseOrderCreateRequest({ ...id, evidence: {note:"乙"} }).requestHash);
   assert.match(service, /replayOrderCreate\(transaction, companyId, requestIdentity\)[\s\S]*INSERT INTO orders[\s\S]*recordOrderCreate\(transaction, companyId, requestIdentity/);
   assert.match(service, /idempotencyProtected: requestIdentity !== null/);
   assert.match(helper, /pg_advisory_xact_lock\(hashtext\('zhixu-order-create-v1'\),\?\)/);

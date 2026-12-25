@@ -51,7 +51,7 @@ export async function POST(request: Request) {
       const response = await processIntake(intakeRequest, async (tx, receipt) => {
         await scope.authorize("intake.create"); await scope.authorize("reviews.read");
         const result: AiResult = { status: "completed", capability: "orders.capture", mode: "model", reviewId: receipt.reviewId,
-          text: `已识别并填写审核单 ${receipt.reviewId}。${receipt.riskCount ? `有 ${receipt.riskCount} 项需要核对。` : "请核对原图和明细。"}确认入库前不会产生正式订单。`,
+          text: `已识别并填写审核单 ${receipt.reviewId}。${receipt.riskCount ? `有 ${receipt.riskCount} 项需要核对。` : "请核对原图和明细。"}确认入库前不会产生正式订单。${file.type.startsWith("image/") ? "审核通过后，照片将自动附在订单备注里。" : ""}`,
           card: { title: "纸质订单识别", columns: [{ key: "customer", label: "客户" }, { key: "department", label: "部门" }, { key: "date", label: "订单日期" }, { key: "product", label: "商品" }, { key: "quantity", label: "数量" }],
             rows: receipt.extraction.rows.slice(0,20).map(row => ({ customer: row.customerName, department: row.departmentName, date: row.orderDate, product: row.productName || row.productCode, quantity: String(row.quantity ?? "") })), source: `原始单据 ${receipt.documentId}`, observedAt: new Date().toISOString(), truncated: receipt.extraction.rows.length > 20 } };
         const saved = await tx.prepare("UPDATE ai_tasks SET status='completed',result_json=?::jsonb,diagnostic_json=NULL,updated_at=now() WHERE id=? AND status='running' AND lease_until>now() RETURNING id")

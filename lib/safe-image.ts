@@ -11,6 +11,7 @@ export class ImageInputError extends Error {
 
 export const AVATAR_BYTES = 5 * 1024 * 1024;
 export const ASSISTANT_IMAGE_BYTES = 8 * 1024 * 1024;
+export const PAPER_IMAGE_BYTES = 20 * 1024 * 1024;
 const invalid = () => new ImageInputError("图片已损坏或格式不受支持，请重新导出为 JPG、PNG 或 WebP。");
 const animated = () => new ImageInputError("请使用单张静态图片，不能上传动图或多页图片。");
 const pngSignature = Buffer.from("89504e470d0a1a0a", "hex");
@@ -41,11 +42,12 @@ function verifyContainer(input: Buffer, mime: string) {
 
 // Shared ceiling for CPU-intensive decode work across image entry points in a process.
 let decoding = 0;
-export async function normalizeImage(bytes: Uint8Array, mime: string, purpose: "avatar" | "assistant"): Promise<Buffer> {
+export async function normalizeImage(bytes: Uint8Array, mime: string, purpose: "avatar" | "assistant" | "paper"): Promise<Buffer> {
   const avatar = purpose === "avatar";
+  const limit = avatar ? AVATAR_BYTES : purpose === "paper" ? PAPER_IMAGE_BYTES : ASSISTANT_IMAGE_BYTES;
   if (!bytes.length) throw invalid();
-  if (bytes.length > (avatar ? AVATAR_BYTES : ASSISTANT_IMAGE_BYTES)) {
-    throw new ImageInputError(avatar ? "头像不能超过 5 MB。" : "图片不能超过 8 MB。", 413);
+  if (bytes.length > limit) {
+    throw new ImageInputError((avatar ? "头像" : "图片") + "不能超过 " + (limit / 1048576) + " MB。", 413);
   }
   if (decoding >= 2) throw new ImageInputError("图片处理中，请稍后再试。", 429);
   const input = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
@@ -63,7 +65,10 @@ export async function normalizeImage(bytes: Uint8Array, mime: string, purpose: "
     // Apply EXIF orientation before resizing. Never copy EXIF, GPS, ICC, XMP or the original stream.
     const normalized = pipeline.autoOrient().flatten({ background: "#fff" }).toColourspace("srgb");
     if (avatar) normalized.resize(384, 384, { fit: "contain", background: "#fff" });
-    else normalized.resize(2048, 2048, { fit: "inside", withoutEnlargement: true });
+    else {
+      const edge = purpose === "paper" ? 3200 : 2048;
+      normalized.resize(edge, edge, { fit: "inside", withoutEnlargement: true });
+    }
     const jpeg = await normalized.jpeg({ quality: avatar ? 88 : 90 }).timeout({ seconds: 6 }).toBuffer();
     if (jpeg.byteLength > (avatar ? 262144 : ASSISTANT_IMAGE_BYTES)) throw invalid();
     return jpeg;

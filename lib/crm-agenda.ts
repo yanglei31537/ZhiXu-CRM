@@ -54,6 +54,8 @@ export async function getCrmAgenda(db: PostgresDatabase, ownerUserId: number, in
       FROM crm_opportunities o
       LEFT JOIN customers c ON c.company_id=o.company_id AND c.id=o.customer_id
       WHERE o.company_id=? AND o.owner_user_id=? AND o.status='active' AND o.stage NOT IN ('won','lost')
+        AND NOT EXISTS (SELECT 1 FROM crm_pool_entries p WHERE p.company_id=o.company_id
+          AND p.opportunity_id=o.id AND p.retired_at IS NULL AND p.owner_user_id IS NULL)
       UNION ALL
       SELECT 'activity', a.id, a.subject, COALESCE(c.name, linked.prospect_name, ''), a.due_date
       FROM crm_activities a

@@ -20,9 +20,11 @@ function declaration(ast, name) {
   visit(ast); assert.ok(result, `actual ${name} declaration exists`);
   return ts.isVariableDeclaration(result) ? `const ${result.getText(ast)};` : result.getText(ast);
 }
+const inputAst = ts.createSourceFile("crm-input.ts", await readFile(new URL("../lib/crm-input.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 function crm() {
   const ast = parse("CrmPage"), exports = {}, calls = [];
-  vm.runInNewContext(compile(["STAGES", "KINDS", "money", "nameOf", "taskState", "crmColumns", "crmTableId"].map(name => declaration(ast, name)).join("\n") + `\nfunction actualColumns(entity) { ${declaration(ast, "columns")} return columns; } export { actualColumns, crmTableId };`), {
+  assert.match(sources.CrmPage, /STAGE_NAMES as STAGES/);
+  vm.runInNewContext(compile(declaration(inputAst, "STAGE_NAMES") + "\nconst STAGES = STAGE_NAMES;\n" + ["KINDS", "money", "nameOf", "taskState", "crmColumns", "crmTableId"].map(name => declaration(ast, name)).join("\n") + `\nfunction actualColumns(entity) { ${declaration(ast, "columns")} return columns; } export { actualColumns, crmTableId };`), {
     exports, businessToday: () => "2026-11-06", openDetail: (type, id) => calls.push([type, id]), styles: { overdue: "overdue" }, require: () => runtime,
   });
   return { ...exports, calls, columns: entity => exports.actualColumns(entity) };

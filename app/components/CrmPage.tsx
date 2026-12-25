@@ -3,7 +3,7 @@
 import { CheckCircle2, ChevronLeft, ChevronRight, ClipboardList, History, Plus, RefreshCw, Search, Users, X } from "lucide-react";
 import { FormEvent, ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { businessToday } from "../../lib/business-date";
-import { CRM_KINDS, CRM_STAGES, crmAmount, crmDate, type CrmEntity, type CrmStage } from "../../lib/crm-input";
+import { CRM_KINDS, CRM_STAGES, LOSS_CATEGORIES, STAGE_NAMES as STAGES, crmAmount, crmDate, type CrmEntity, type CrmStage, type LossCategory } from "../../lib/crm-input";
 import styles from "./CrmPage.module.css";
 import GuardedModalLayer, { notifyWorkspaceFormSaved } from "./GuardedModalLayer";
 import ConfigurableDataTable, { type TableColumn } from "./ConfigurableDataTable";
@@ -13,13 +13,13 @@ import CrmAgenda, { type AgendaAction } from "./CrmAgenda";
 import type { Agenda, AgendaBucket } from "../../lib/crm-agenda";
 
 export type CrmDetailTarget = { id?: number; entity?: CrmEntity; customerId?: number; requestKey?: string | number };
-type Props = { companyId: number; currentUserId: number; permissions: string[]; onChanged?: () => void | Promise<void>; onOpenQuotation?: (id: number) => void; onOpenOrder?: (id: number) => void; detailTarget?: CrmDetailTarget | null };
+type Props = { onCase?: (messageId: number) => void; companyId: number; currentUserId: number; permissions: string[]; onChanged?: () => void | Promise<void>; onOpenQuotation?: (id: number) => void; onOpenOrder?: (id: number) => void; detailTarget?: CrmDetailTarget | null };
 type CustomData = {customValues?: Record<string,unknown>; customLabels?: Record<string,string>};
 type Row = CustomData & {
   id: number; revision: number; customerId: number | null; customerName: string; ownerUserId: number; ownerName: string;
   status: string; createdAt: string; updatedAt: string; name?: string; jobTitle?: string; phone?: string; email?: string; notes?: string;
-  title?: string; prospectName?: string; source?: string; contactId?: number | null; contactName?: string;
-  expectedAmount?: string; expectedCloseDate?: string | null; nextFollowUpDate?: string | null; stage?: CrmStage; stageReason?: string;
+  title?: string; prospectName?: string; source?: string; contactId?: number | null; contactName?: string; unclaimed?: boolean;
+  expectedAmount?: string; expectedCloseDate?: string | null; nextFollowUpDate?: string | null; stage?: CrmStage; stageReason?: string; lossCategory?: LossCategory | null;
   opportunityId?: number | null; opportunityTitle?: string; kind?: string; subject?: string; content?: string; occurredDate?: string;
   dueDate?: string | null; taskStatus?: string; completionNote?: string;
 };
@@ -34,12 +34,11 @@ type List = { entity: CrmEntity; rows: Row[]; total: number; page: number; pageS
 type Tab = "opportunity" | "contact" | "activity" | "task" | "agenda";
 type Action = "progress" | "complete" | "archive" | "restore" | "cancel";
 type FormState = { entity: CrmEntity; record?: Row; seed?: Partial<Row> } | null;
-const STAGES: Record<CrmStage, string> = { new: "新线索", contacted: "已联系", qualified: "需求确认", proposal: "方案报价", won: "赢单", lost: "失单" };
 const KINDS: Record<string, string> = { call: "电话跟进", email: "邮件沟通", meeting: "客户拜访", note: "跟进记录", task: "待办任务" };
 const ACTIONS: Record<string, string> = { create: "新增", update: "更正", progress: "推进阶段", complete: "完成任务", archive: "归档", restore: "恢复", cancel: "取消任务", link_customer: "关联正式客户" };
 const EMPTY_OPTIONS: Options = { customers: [], owners: [], contacts: [], opportunities: [] };
 const money = (value?: string) => { const [whole, fraction = ""] = (value || "0").split("."); return `¥${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${fraction.padEnd(2, "0")}`; };
-const nameOf = (row: Row) => row.title || row.name || row.subject || "CRM资料";
+const nameOf = (row: Pick<Row, "title" | "name" | "subject">) => row.title || row.name || row.subject || "CRM资料";
 const taskState = (row: Row) => row.status === "archived" ? "已归档" : row.taskStatus === "cancelled" ? "已取消" : row.taskStatus === "done" ? "已完成" : row.dueDate && row.dueDate < businessToday() ? "已逾期" : "待完成";
 function crmTableId(tab: Tab) { return `crm.${tab}.list`; }
 function crmColumns(entity: CrmEntity): TableColumn<Row>[] {
@@ -188,19 +187,29 @@ function RecordForm({ companyId, currentUserId, canCorrect, state, initialOption
   </Modal>;
 }
 
-function ActionForm({ companyId, detail, action, canCorrect, onClose, onSaved }: { companyId: number; detail: Detail; action: Action; canCorrect: boolean; onClose: () => void; onSaved: (detail: Detail) => void }) {
+type ActionRecord = Pick<Row, "id" | "revision" | "title" | "name" | "subject" | "stage" | "nextFollowUpDate" | "lossCategory">;
+export function OpportunityProgressForm({ record, ...props }: {
+  companyId: number; record: ActionRecord; canCorrect: boolean; onClose: () => void; onSaved: (stage: CrmStage) => void;
+}) {
+  return <ActionForm {...props} detail={{ entity: "opportunity", record }} action="progress" onSaved={result => props.onSaved(result.record.stage!)} />;
+}
+function ActionForm({ companyId, detail, action, canCorrect, onClose, onSaved }: { companyId: number; detail: { entity: CrmEntity; record: ActionRecord }; action: Action; canCorrect: boolean; onClose: () => void; onSaved: (detail: Detail) => void }) {
   const [stage, setStage] = useState<CrmStage>(detail.record.stage ?? "new"); const [nextDate, setNextDate] = useState(detail.record.nextFollowUpDate ?? "");
+  const [lossCategory, setLossCategory] = useState<string>(detail.record.lossCategory ?? "");
   const [error, setError] = useState(""); const [reason, setReason] = useState(""); const [completion, setCompletion] = useState("");
   const mutation = useCrmMutation(onSaved, setError), { saving, committed, uncertain } = mutation;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await mutation.submit({ companyId, entity: detail.entity, id: detail.record.id, revision: detail.record.revision, action, reason,
-      ...(action === "progress" ? { stage, nextFollowUpDate: nextDate } : {}), ...(action === "complete" ? { completionNote: completion } : {}) }, event.currentTarget);
+      ...(action === "progress" ? { stage, nextFollowUpDate: nextDate, ...(stage === "lost" ? { lossCategory } : {}) } : {}), ...(action === "complete" ? { completionNote: completion } : {}) }, event.currentTarget);
   }
   return <Modal title={`${ACTIONS[action]} · ${nameOf(detail.record)}`} busy={saving} onClose={onClose}><form onSubmit={save}><fieldset disabled={saving || committed || uncertain} className="settings-fieldset"><div className="form-grid">
     {action === "progress" && <><Field label="当前阶段"><input value={STAGES[detail.record.stage ?? "new"]} disabled /></Field><Field label="更新到阶段"><select value={stage} onChange={event => setStage(event.target.value as CrmStage)}>{CRM_STAGES.map(item => <option key={item} value={item} disabled={!canCorrect && item !== "lost" && CRM_STAGES.indexOf(item) < CRM_STAGES.indexOf(detail.record.stage ?? "new")}>{STAGES[item]}</option>)}</select></Field>{!["won", "lost"].includes(stage) && <Field label="下次跟进日期"><input type="date" value={nextDate} onChange={event => setNextDate(event.target.value)} /></Field>}<p className="muted wide">赢单只标记商机结果，不生成销售订单、应收或营业收入。</p></>}
+    {action === "progress" && stage === "lost" && <Field label="失单分类 *"><select required value={lossCategory} onChange={event => setLossCategory(event.target.value)}>
+      <option value="">请选择分类</option>{LOSS_CATEGORIES.map(category => <option key={category}>{category}</option>)}
+    </select></Field>}
     {action === "complete" && <Field label="完成记录 *" wide><textarea required rows={3} maxLength={3000} value={completion} onChange={event => setCompletion(event.target.value)} /></Field>}
-    <Field label={`${action === "progress" ? "阶段变化 / 跟进说明" : "操作原因"} *`} wide><textarea required rows={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></Field>
+    <Field label={`${action !== "progress" ? "操作原因" : stage !== "lost" ? "阶段变化 / 跟进说明" : detail.record.stage === "lost" ? "补充说明（保留原失单原因）" : "失单原因"} *`} wide><textarea required rows={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></Field>
   </div></fieldset>{error && <p className="form-error" role="alert">{error}</p>}<div className="review-actions"><button type="button" data-close-dialog data-dialog-dismiss className="secondary-btn" disabled={saving} onClick={onClose}>{committed ? "关闭" : "取消"}</button><button className="primary-btn" disabled={saving || committed}>{saving ? "保存中..." : committed ? "已保存" : uncertain ? "重试确认上次结果" : "确认并保留记录"}</button></div></form></Modal>;
 }
 
@@ -211,7 +220,7 @@ function activitySeed(detail: Detail, kind: string): Partial<Row> {
     opportunityId: entity === "opportunity" ? row.id : null, opportunityTitle: entity === "opportunity" ? row.title : "", kind };
 }
 
-export function CrmPage({ companyId, currentUserId, permissions, onChanged, onOpenQuotation, onOpenOrder, detailTarget }: Props) {
+export function CrmPage({ onCase, companyId, currentUserId, permissions, onChanged, onOpenQuotation, onOpenOrder, detailTarget }: Props) {
   const [tab, setTab] = useState<Tab>("opportunity"); const [stage, setStage] = useState(""); const [query, setQuery] = useState(""); const [committedQuery, setCommittedQuery] = useState("");
   const [mine, setMine] = useState(false); const [includeArchived, setIncludeArchived] = useState(false); const [taskStatus, setTaskStatus] = useState("");
   const [customerFilter, setCustomerFilter] = useState<number | null>(null);
@@ -274,7 +283,7 @@ export function CrmPage({ companyId, currentUserId, permissions, onChanged, onOp
       if (quick) {
         // Refresh ownership and task state before editing. The server also checks revisions on write.
         const row = result.record;
-        if (!canWrite || row.status !== "active" || row.ownerUserId !== currentUserId ||
+        if (!canWrite || row.unclaimed || row.status !== "active" || row.ownerUserId !== currentUserId ||
           (quick === "complete" ? row.kind !== "task" || row.taskStatus !== "open" : !row.stage || ["won", "lost"].includes(row.stage))) {
           setError("跟进状态或负责人已变化，请刷新日程后重试"); return;
         }
@@ -326,7 +335,7 @@ export function CrmPage({ companyId, currentUserId, permissions, onChanged, onOp
   ];
   return <div className={`page-stack ${styles.workspace}`}>
     <div className="section-heading"><div><span className="eyebrow">客户关系管理</span><h1>客户跟进与商机</h1></div><div className="button-row">
-      {permissions.includes("email.read") && <CustomerInbox key={companyId} companyId={companyId} permissions={permissions} onReply={async ({id})=>{
+      {permissions.includes("email.read") && <CustomerInbox key={companyId} onCase={onCase} companyId={companyId} permissions={permissions} onReply={async ({id})=>{
         try {
           const response=await fetch("/api/customer-inbox",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({companyId,id,action:"reply"})});
           const data=await response.json();
@@ -361,12 +370,14 @@ export function CrmPage({ companyId, currentUserId, permissions, onChanged, onOp
     {detail && !form && !action && <Modal title={nameOf(detail.record)} onClose={() => setDetail(null)}><div className={styles.detail}>
       <div className="detail-summary four"><span><small>所属客户</small><strong>{detail.record.customerName || detail.record.prospectName || "潜在线索"}</strong></span><span><small>负责人</small><strong>{detail.record.ownerName}</strong></span><span><small>状态</small><strong>{!active ? "已归档" : detail.entity === "opportunity" ? STAGES[detail.record.stage ?? "new"] : detail.entity === "activity" ? taskState(detail.record) : "启用"}</strong></span><span><small>资料版本</small><strong>v{detail.record.revision}</strong></span></div>
       <CrmValues data={detail.record}/>
+      {detail.record.stage === "lost" && <p>失单分类 · {detail.record.lossCategory || "未分类"}</p>}
       {detail.entity === "contact" && <p>职位：{detail.record.jobTitle || "—"}　电话：{detail.record.phone || "—"}　邮箱：{detail.record.email || "—"}</p>}
       {detail.entity === "opportunity" && <><p>预计金额：{money(detail.record.expectedAmount)}　预计成交：{detail.record.expectedCloseDate || "未定"}　下次跟进：{detail.record.nextFollowUpDate || "未定"}</p><p className="muted">主联系人：{detail.record.contactName || "未指定"}　最近阶段说明：{detail.record.stageReason || "新建线索"}</p></>}
       {detail.entity === "activity" && <p>{KINDS[detail.record.kind ?? "note"]} · {detail.record.occurredDate} {detail.record.kind === "task" ? `· 截止 ${detail.record.dueDate}` : ""} {detail.record.opportunityTitle ? `· 商机：${detail.record.opportunityTitle}` : ""}</p>}
       <p className={styles.content}>{detail.record.content || detail.record.notes || "未填写说明"}</p>{detail.record.completionNote && <div className="validation-box"><CheckCircle2 size={18} /><div><strong>完成 / 取消记录</strong><span>{detail.record.completionNote}</span></div></div>}
-      <div className="button-row">{canWrite && active && detail.entity !== "activity" && <><button className="secondary-btn" onClick={() => addActivity("note")}><Plus size={15} />新增跟进</button><button className="secondary-btn" onClick={() => addActivity("task")}><ClipboardList size={15} />新增待办</button></>}
-        {canWrite && active && owns && detail.entity === "opportunity" && (canCorrect || !["won", "lost"].includes(detail.record.stage ?? "new")) && <button className="primary-btn" onClick={() => setAction("progress")}>推进阶段 / 安排跟进</button>}
+      {active && detail.record.unclaimed && <p className="muted">请先在线索公海领取或指派这条商机，再安排跟进。</p>}
+      <div className="button-row">{canWrite && active && !detail.record.unclaimed && detail.entity !== "activity" && <><button className="secondary-btn" onClick={() => addActivity("note")}><Plus size={15} />新增跟进</button><button className="secondary-btn" onClick={() => addActivity("task")}><ClipboardList size={15} />新增待办</button></>}
+        {canWrite && active && !detail.record.unclaimed && owns && detail.entity === "opportunity" && (canCorrect || !["won", "lost"].includes(detail.record.stage ?? "new")) && <button className="primary-btn" onClick={() => setAction("progress")}>推进阶段 / 安排跟进</button>}
         {canWrite && active && owns && detail.entity === "activity" && detail.record.kind === "task" && detail.record.taskStatus === "open" && <button className="primary-btn" onClick={() => setAction("complete")}>完成任务</button>}
         {canCorrect && active && <button className="secondary-btn" onClick={() => setForm({ entity: detail.entity, record: detail.record })}>更正资料</button>}{canCorrect && active && detail.entity === "activity" && detail.record.kind === "task" && detail.record.taskStatus === "open" && <button className="secondary-btn" onClick={() => setAction("cancel")}>取消任务</button>}
         {canCorrect && <button className={active ? "danger-btn" : "secondary-btn"} onClick={() => setAction(active ? "archive" : "restore")}>{active ? "归档" : "恢复"}</button>}</div>
@@ -389,4 +400,4 @@ function CrmValues({ data }: {data:CustomData}) {
   </div>;
 }
 
-const SNAPSHOT_LABELS: Record<string, string> = { name: "姓名", title: "商机标题", prospect_name: "潜在客户", job_title: "职位", phone: "电话", email: "邮箱", notes: "说明", source: "来源", expected_amount: "预计金额", expected_close_date: "预计成交日期", next_follow_up_date: "下次跟进", stage: "阶段", stage_reason: "阶段说明", subject: "活动主题", content: "活动内容", kind: "类型", occurred_date: "业务日期", due_date: "截止日期", task_status: "任务状态", completion_note: "完成记录", status: "归档状态", owner_user_id: "负责人编号", customer_id: "客户编号", contact_id: "联系人编号", opportunity_id: "商机编号" };
+const SNAPSHOT_LABELS: Record<string, string> = { name: "姓名", title: "商机标题", prospect_name: "潜在客户", job_title: "职位", phone: "电话", email: "邮箱", notes: "说明", source: "来源", expected_amount: "预计金额", expected_close_date: "预计成交日期", next_follow_up_date: "下次跟进", stage: "阶段", stage_reason: "阶段说明", loss_category: "失单分类", subject: "活动主题", content: "活动内容", kind: "类型", occurred_date: "业务日期", due_date: "截止日期", task_status: "任务状态", completion_note: "完成记录", status: "归档状态", owner_user_id: "负责人编号", customer_id: "客户编号", contact_id: "联系人编号", opportunity_id: "商机编号" };

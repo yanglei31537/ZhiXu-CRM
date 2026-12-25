@@ -4,7 +4,8 @@ import { orderMigrationRows } from "./migration-dependencies";
 import type { PostgresDatabase, PostgresBindValue } from "../db/postgres-compat";
 import { ENTITY_FIELDS, MODULE_ENTITIES, jsonObject, type EntityType, type MigrationModule } from "./migration-v2";
 import { encryptSecret } from "./secrets";
-import { assertOnlyKeys, jsonRecord, plainObject, positiveInteger, protectDefinedCustomValues, protectJsonRecord, requiredText, safeAuditJson } from "./enterprise-api-security";
+import { assertOnlyKeys, jsonRecord, plainObject, positiveInteger, protectDefinedCustomValues, protectJsonRecord, protectLoadedCustomValues, requiredText, safeAuditJson } from "./enterprise-api-security";
+import { commitPlainProducts, persistProductValidation, plainRepeatProducts } from "./growth-migration-products";
 import { MIGRATION_COMMIT_ENTITIES, TABLES, add, defaultExternalKey, dependencyMatches, fault, key, mapValues, normalize, prepare, provider, rawValues, resolveMigrationFieldMapping, supported, text, type MasterType, type Prepared, type Row } from "./migration-workspace-model";
 import { migrationConflicts, migrationResultIds } from "./migration-workspace-lookups";
 import { reviewMigrationProductHierarchy } from "./product-hierarchy-review";
@@ -52,13 +53,23 @@ async function validate(db: Db, companyId: number, pr: Row, selected: Prepared[]
   const scope = committing ? selected : all;
   const active = scope.filter(p => p.row.status !== "committed" && p.decision !== "skip"), byId = new Map(scope.map(p => [p.id, p])), edges = new Map<number, number[]>();
   const index = await migrationIndex(active, selected.length);
+  const productDefinitions = plainRepeatProducts(pr, selected, committing)
+    ? (await db.prepare(`SELECT field_key,label,data_type,required,options_json,validation_json
+        FROM custom_field_definitions WHERE company_id=? AND entity_type='product' AND status='active'
+        ORDER BY sort_order,id FOR SHARE`).bind(companyId).all<Row>()).results
+    : null;
   for (const p of selected) {
     if (p.decision === "skip" || !supported(p.entity)) continue;
     const n = p.normalized;
     const [duplicates, references] = index.byId.get(p.id)!;
     if (duplicates & DUPLICATE.source) add(p, "externalKey", "同一项目来源键重复，请修正或跳过重复行", "migration_duplicate_source_key");
     if (duplicates & DUPLICATE.code) add(p, "code", "同一项目存在重复目标编码", "migration_duplicate_code");
-    try { p.customProtected = await protectDefinedCustomValues(db, companyId, p.entity, p.customValues); } catch (e) { add(p, "customValues", e instanceof Error ? e.message : "自定义字段无效", "migration_custom_invalid"); }
+    try {
+      if (productDefinitions) {
+        const submitted = jsonRecord(p.customValues, "自定义字段");
+        p.customProtected = await protectLoadedCustomValues(submitted, { ...submitted }, productDefinitions);
+      } else p.customProtected = await protectDefinedCustomValues(db, companyId, p.entity, p.customValues);
+    } catch (e) { add(p, "customValues", e instanceof Error ? e.message : "自定义字段无效", "migration_custom_invalid"); }
     const conflict = conflicts.get(p.id)!;
     if (conflict.link_target !== null && (p.decision !== "reuse" || Number(conflict.link_target) !== p.targetId)) add(p, "externalKey", "此来源键已绑定档案，只能显式复用原档案", "migration_source_already_linked");
     if (conflict.alias_target !== null && (p.decision !== "reuse" || Number(conflict.alias_target) !== p.targetId)) add(p, "externalKey", "来源商品编码已绑定另一商品，请核对并显式复用", "migration_external_code_conflict");
@@ -140,7 +151,10 @@ export async function validateMigrationWorkspace(db: Db, companyId: number, proj
     if (selection && selected.length !== selection.size) throw fault("所选记录不存在、已提交或不属于项目", "migration_selection_invalid", 409);
     const { engine } = await validate(tx, companyId, pr, selected, all);
     const counts = { validated: selected.length, ready: 0, blocked: 0, skipped: 0 };
-    for (const p of selected) counts[await persistValidation(tx, companyId, projectId, p, actor, "重新校验迁移记录")] += 1;
+    if (plainRepeatProducts(pr, selected, false) && selected.every(p => p.customProtected === "{}")) {
+      await persistProductValidation(tx, companyId, projectId, selected, actor.id);
+      counts.ready = selected.length;
+    } else for (const p of selected) counts[await persistValidation(tx, companyId, projectId, p, actor, "重新校验迁移记录")] += 1;
     const projectRevision = await bump(tx, companyId, projectId); await audit(tx, companyId, actor, projectId, "migration_validate", { ...counts, engine }); return { projectRevision, ...counts, engine };
   });
 }
@@ -229,7 +243,9 @@ export async function commitMigrationWorkspace(db: Db, companyId: number, projec
     if (blocked.length) throw fault("入库前重新校验失败，未写入任何业务数据；请重新校验查看问题", "migration_commit_validation_failed", 409, { issues: blocked.flatMap(p => p.issues.map(i => ({ recordId: p.id, ...i }))) });
     const local = new Map<number, number>(); const results: Array<{ recordId: number; action: string; localEntityType: string; localEntityId: string | null }> = [];
     const submitted = new Map(ordered.map(p => [p.id, p]));
-    for (const p of ordered) {
+    if (plainRepeatProducts(pr, ordered, true) && ordered.every(p => p.customProtected === "{}")) {
+      results.push(...await commitPlainProducts(tx, companyId, projectId, pr, ordered, actor.id));
+    } else for (const p of ordered) {
       if (p.decision !== "skip") for (const dep of p.dependencies) {
         const parent = edges.get(p.id)?.map(id => submitted.get(id)!).find(o => dependencyMatches(o, dep));
         if (parent) { const target = local.get(parent.id); if (!target) throw fault("依赖资料未成功入库", "migration_dependency_missing", 409); p.resolved[dep.field] = target; }

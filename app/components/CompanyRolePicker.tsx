@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import ModalLayer from "./ModalLayer";
-import { PERMISSION_ACTION_LABELS, PERMISSION_GROUP_LABELS } from "../../lib/employee-access-policy";
+import { PERMISSION_ACTION_LABELS, PERMISSION_GROUP_LABELS, SALES_ROLE_STARTERS } from "../../lib/employee-access-policy";
 import styles from "./CompanyRolePicker.module.css";
 
 type CustomRole = { id: number; key: string; label: string; departmentId: number; jobTitle: string; revision: number; permissions: string[]; assignedCount: number; departmentStatus: string };
@@ -71,7 +71,14 @@ export default function CompanyRolePicker({ companyId, value, onChange, name, de
         <div className={styles.body}><div className={styles.fields}>
           <label>部门 / 小组<select value={department} disabled={saving} onChange={event => { setDepartment(event.target.value); setPosition(""); }}><option value="">请选择已创建的部门</option>{catalog?.departments.filter(d => d.status === "active").map(d => <option key={d.id} value={d.id}>{catalog.departments.find(parent => parent.id === d.parent_id)?.name ? `${catalog.departments.find(parent => parent.id === d.parent_id)!.name} / ` : ""}{d.name}</option>)}</select></label>
           <label>岗位名称<select value={position} disabled={!department || saving} onChange={event => setPosition(event.target.value)}><option value="">使用部门 / 小组名称</option>{catalog?.positions.filter(p => p.department_id === Number(department)).map(p => <option key={p.job_title} value={p.job_title}>{p.job_title}</option>)}</select></label>
-          <label>复制预设作为起点<select defaultValue="" disabled={saving} onChange={event => { const role = catalog?.roles.find(r => r.key === event.target.value); if (role) setPermissions([...new Set(["company.read", ...role.permissions.filter(p => !protectedPermissions.has(p))])]); }}><option value="">手动勾选权限</option>{catalog?.roles.filter(r => !["owner", "admin", "maintainer"].includes(r.key)).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</select></label>
+          <label>复制预设作为起点<select defaultValue="" disabled={saving || !catalog} onChange={event => {
+            const role = SALES_ROLE_STARTERS.find(r => r.key === event.target.value) ?? catalog?.roles.find(r => r.key === event.target.value);
+            if (role) setPermissions([...new Set(["company.read", ...role.permissions.filter(p => !protectedPermissions.has(p) && catalog?.permissions.includes(p))])]);
+          }}>
+            <option value="">手动勾选权限</option>
+            <optgroup label="销售分工">{SALES_ROLE_STARTERS.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>
+            <optgroup label="复制已有预设">{catalog?.roles.filter(r => !["owner", "admin", "maintainer"].includes(r.key)).map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>
+          </select></label>
         </div><p className={styles.note}>仅分配给明确选择此方案的账号，不会自动授权整个部门。当前权限控制到公司和功能，不是“仅本人数据”范围控制。</p>
           <div className={styles.groups}>{groups.map(group => <fieldset key={group} disabled={saving}><legend>{PERMISSION_GROUP_LABELS[group] ?? group}</legend>{catalog?.permissions.filter(p => p.startsWith(`${group}.`) && !protectedPermissions.has(p)).map(p => <label key={p}><input type="checkbox" checked={permissions.includes(p)} disabled={p === "company.read"} onChange={event => setPermissions(old => event.target.checked ? [...old, p] : old.filter(item => item !== p))} />{PERMISSION_ACTION_LABELS[p.split(".")[1]] ?? p}</label>)}</fieldset>)}</div>
           {editing && editing.assignedCount > 0 && <p className={styles.note}>保存后，同步更新已使用此方案的 {editing.assignedCount} 个公司成员。</p>}

@@ -1093,6 +1093,17 @@ export const sourceDocuments = pgTable("source_documents", {
   uniqueIndex("source_documents_identity_company_uidx").on(table.id, table.companyId),
 ]);
 
+export const captureImages = pgTable("capture_images", {
+  companyId: integer("company_id").notNull(), documentId: text("document_id").notNull(),
+  actorId: integer("actor_id").notNull().references(()=>users.id), origin: text("origin").notNull(),
+  previewEncrypted: text("preview_encrypted").notNull(),
+}, t => [
+  primaryKey({columns:[t.companyId,t.documentId]}),
+  foreignKey({name:"capture_image_document_fk",columns:[t.documentId,t.companyId],foreignColumns:[sourceDocuments.id,sourceDocuments.companyId]}).onDelete("cascade"),
+  check("capture_images_origin_check",sql`${t.origin} IN ('intake','ai_assistant')`),
+  check("capture_images_preview_encrypted_check",sql`left(${t.previewEncrypted},3)='v1:'`),
+]);
+
 export const migrationProjects = pgTable("migration_projects", {
   id: text("id").primaryKey(),
   companyId: integer("company_id").notNull().references(() => companies.id),
@@ -2803,4 +2814,48 @@ export const inventoryStocktakeRequests = pgTable("inventory_stocktake_requests"
   stocktakeId: integer("stocktake_id").notNull(), action: text("action").notNull(), responseJson: jsonb("response_json").notNull(), createdAt: createdAt(),
 }, t => [uniqueIndex("inventory_stocktake_requests_scope_uidx").on(t.companyId,t.requestId), foreignKey({name:"inventory_stocktake_requests_parent_fk",columns:[t.stocktakeId,t.companyId],foreignColumns:[inventoryStocktakes.id,inventoryStocktakes.companyId]}),
   check("inventory_stocktake_requests_shape_check",sql`(${t.action} IN('create','save','approve','cancel') AND ${t.requestHash}~'^[a-f0-9]{64}$' AND jsonb_typeof(${t.responseJson})='object' AND ${t.responseJson}->'stocktake'->>'id'=${t.stocktakeId}::text) IS TRUE`),
+]);
+
+export const orderEvidence = pgTable("order_evidence", {
+  companyId: integer("company_id").notNull(),
+  orderId: integer("order_id").notNull(),
+  part: integer("part").notNull(),
+  bodyEncrypted: text("body_encrypted").notNull(),
+}, t => [
+  primaryKey({columns:[t.companyId, t.orderId, t.part]}),
+  foreignKey({name:"order_evidence_parent_fk",columns:[t.orderId,t.companyId],foreignColumns:[orders.id,orders.companyId]}).onDelete("cascade"),
+  check("order_evidence_part_check",sql`${t.part} BETWEEN 0 AND 4`),
+  check("order_evidence_body_check",sql`left(${t.bodyEncrypted},3)='v1:'`),
+]);
+
+export const companyChatMessages = pgTable("company_chat_messages", {
+  id: serial("id").primaryKey(), companyId: integer("company_id").notNull(),
+  senderId: integer("sender_id").notNull(), recipientId: integer("recipient_id").notNull(),
+  clientId: text("client_id").notNull(), bodyEncrypted: text("body_encrypted").notNull(),
+  replyToId: integer("reply_to_id"),
+  createdAt: timestamp("created_at",{withTimezone:true,mode:"string"}).notNull().default(sql`clock_timestamp()`),
+  readAt: timestamp("read_at",{withTimezone:true,mode:"string"}),
+}, t => [
+  foreignKey({name:"company_chat_sender_fk",columns:[t.companyId,t.senderId],foreignColumns:[companyMembers.companyId,companyMembers.userId]}),
+  foreignKey({name:"company_chat_recipient_fk",columns:[t.companyId,t.recipientId],foreignColumns:[companyMembers.companyId,companyMembers.userId]}),
+  foreignKey({name:"company_chat_reply_fk",columns:[t.companyId,t.replyToId],foreignColumns:[t.companyId,t.id]}),
+  check("company_chat_reply_check",sql`${t.replyToId} IS NULL OR ${t.replyToId} < ${t.id}`),
+  check("company_chat_peer_check",sql`${t.senderId} <> ${t.recipientId}`),
+  check("company_chat_client_check",sql`${t.clientId} ~ '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$'`),
+  check("company_chat_body_check",sql`left(${t.bodyEncrypted},3)='v1:'`),
+  uniqueIndex("company_chat_client_uidx").on(t.companyId,t.senderId,t.clientId),
+  uniqueIndex("company_chat_identity_uidx").on(t.companyId,t.id),
+  index("company_chat_pair_idx").on(t.companyId,t.senderId,t.recipientId,t.id.desc()),
+  index("company_chat_unread_idx").on(t.companyId,t.recipientId,t.senderId,t.id).where(sql`${t.readAt} IS NULL`),
+]);
+
+export const companyChatFiles = pgTable("company_chat_files", {
+  companyId: integer("company_id").notNull(), messageId: integer("message_id").notNull(),
+  metadataEncrypted: text("metadata_encrypted").notNull(), originalEncrypted: text("original_encrypted").notNull(),
+  stateEncrypted: text("state_encrypted"), revision: integer("revision").notNull().default(1),
+  editorId: integer("editor_id").notNull().references(()=>users.id), updatedAt: updatedAt(),
+}, t => [
+  primaryKey({columns:[t.companyId,t.messageId]}),
+  foreignKey({name:"chat_file_message_fk",columns:[t.companyId,t.messageId],foreignColumns:[companyChatMessages.companyId,companyChatMessages.id]}).onDelete("cascade"),
+  check("chat_file_body_check",sql`${t.revision} > 0 AND left(${t.metadataEncrypted},3)='v1:' AND left(${t.originalEncrypted},3)='v1:' AND (${t.stateEncrypted} IS NULL OR left(${t.stateEncrypted},3)='v1:')`),
 ]);

@@ -10,9 +10,11 @@ import ConfigurableDataTable, { type TableColumn } from "./ConfigurableDataTable
 import CustomFieldValuesEditor, { customFieldInput, customValuesFromForm, useCustomFieldDefinitions } from "./CustomFieldValuesEditor";
 import { FieldSetupButton } from "./InlineFieldSettings";
 import QuotationOutputActions from "./QuotationOutputActions";
+import { CurrentReceiptNotice, QuotationReceipts, useCurrentReceipt } from "./ReceiptsPanel";
+import { ConvertedStockStatus, OrderCheckPreview, QuoteStockReservation } from "./OrderCheckPanel";
 
 export type QuotationDetailTarget = { id?: number; customerId?: number; requestKey?: string | number };
-type Props = { companyId: number; currentUserId: number; permissions: string[]; onChanged?: () => void | Promise<void>; onOpenOrder?: (id: number) => void; onOpenOpportunity?: (id: number) => void; detailTarget?: QuotationDetailTarget | null };
+type Props = { companyId: number; currentUserId: number; permissions: string[]; onChanged?: () => void | Promise<void>; onDecision?: (id: number) => void; onOpenOrder?: (id: number) => void; onOpenOpportunity?: (id: number) => void; detailTarget?: QuotationDetailTarget | null };
 type Option = { id: number; code: string; name: string };
 type Product = Option & { specification: string; unit: string; taxRate: string };
 type Options = { customers: Option[]; products: Product[]; units: Option[]; opportunities: Array<{ id: number; title: string }> };
@@ -22,10 +24,11 @@ type Line = { id: number; customValues?: CustomValues; lineNumber: number; produ
 type Quote = { id: number; customValues?: CustomValues; customLabels?: FieldLabels; lineCustomLabels?: FieldLabels; quoteNumber: string; customerId: number; customerName: string; customerGroupName: string; orgUnitId: number | null; orgUnitName: string;
   opportunityId: number | null; opportunityTitle: string; quoteDate: string; validUntil: string; taxRate: string; status: string; revision: number; notes: string;
   createdByUserId: number; createdBy: string; approvedBy: string; approvedAt: string | null; convertedOrderId: number | null; convertedOrderNumber: string;
-  amountIncludingTax: string; amountExcludingTax: string; taxAmount: string; expired: boolean; lines?: Line[]; versions?: Version[] };
+  amountIncludingTax: string; amountExcludingTax: string; taxAmount: string; expired: boolean; lines?: Line[]; versions?: Version[];
+  reservationOnConvert?: "partial" | "full" | "none" };
 type Version = { revision: number; action: string; reason: string; actor: string; createdAt: string; snapshot: Quote };
 type Listing = { quotations: Quote[]; total: number; page: number; pageSize: number; options: Options };
-type Detail = { quotation: Quote; options?: Options };
+type Detail = { quotation: Quote; options?: Options; reservation?: { orderId:number; reservationIds:number[]; partial:boolean } };
 type Action = "submit" | "approve" | "return" | "cancel" | "convert";
 type DraftLine = { key: string; id?: number; customValues?: CustomValues; productId: string; label: string; unit: string; quantity: string; unitPrice: string; notes: string };
 const STATUS: Record<string, string> = { draft: "草稿", submitted: "待审核", approved: "已批准", converted: "已转订单", cancelled: "已作废" };
@@ -71,6 +74,12 @@ function useQuotationMutation(onSaved: (quote: Quote) => void | Promise<void>, s
         const response = await api<Detail & { ok?: boolean }>("/api/quotations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...current.payload, requestId: current.id }) });
         if (response?.ok !== true) throw new Error("服务器没有确认操作结果");
         result = checkedDetail(response);
+        if (current.payload.action === "convert") {
+          const reserved = result.reservation;
+          if (current.payload.reservation && (!reserved || reserved.orderId!==result.quotation.convertedOrderId || !reserved.reservationIds?.length))
+            throw new Error("预占结果未确认，请刷新核对锁货状态");
+          result.quotation = {...result.quotation,reservationOnConvert:reserved ? reserved.partial ? "partial" : "full" : "none"};
+        }
         if (current.payload.id != null && Number(current.payload.id) !== result.quotation.id) throw new Error("服务器返回的报价与本次请求不一致");
       } catch (failure) {
         current.uncertain = !(failure instanceof QuotationRequestError && failure.status >= 400 && failure.status < 500 && failure.status !== 408);
@@ -178,19 +187,45 @@ function Draft({ companyId, quote, initialOptions, onClose, onSaved }: { company
   {quote && <div className="form-grid"><Field label="修改原因 *" error={errors.reason} wide><textarea value={reason} maxLength={500} rows={2} onChange={event => setReason(event.target.value)} /></Field></div>}</fieldset>
   {loadingOptions && <p className={styles.hint}>正在更新候选资料...</p>}{error && <p className={styles.error} role="alert">{error}</p>}<div className={styles.footer}><button type="button" data-close-dialog data-dialog-dismiss className="secondary-btn" disabled={busy} onClick={onClose}>{committed ? "关闭" : "取消"}</button><button className="primary-btn" disabled={busy || committed || ((!fieldsReady || loadingOptions) && !uncertain)}>{busy ? "保存中..." : committed ? "已保存" : uncertain ? "重试确认上次结果" : "保存草稿"}</button></div></form></Modal>;
 }
-function ActionDialog({ companyId, quote, action, onClose, onSaved }: { companyId: number; quote: Quote; action: Action; onClose: () => void; onSaved: (quote: Quote) => void | Promise<void> }) {
+function ActionDialog({ companyId, quote, action, permissions=[], onClose, onSaved }: { companyId: number; quote: Quote; action: Action; permissions?: string[]; onClose: () => void; onSaved: (quote: Quote) => void | Promise<void> }) {
   const [reason, setReason] = useState(""), [date, setDate] = useState(businessToday()), [error, setError] = useState("");
+  const [reserve,setReserve] = useState(false);
+  const readPlan = useRef<((form:HTMLFormElement)=>Record<string,unknown>) | null>(null);
+  const canReserve = ["customers.read","products.read","inventory.read","inventory.write","inventory.approve"].every(p=>permissions.includes(p));
+  const receipt = useCurrentReceipt(companyId, action === "convert" ? quote : undefined);
   const mutation = useQuotationMutation(onSaved, setError), { busy, committed, uncertain } = mutation;
+  const preventConversion = action === "convert" && receipt.blocked && !uncertain;
   async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); if (!reason.trim()) { setError("请填写操作原因"); return; }
-    await mutation.submit({ companyId, id: quote.id, revision: quote.revision, action, reason, ...(action === "convert" ? { orderDate: date } : {}) }, event.currentTarget);
+    event.preventDefault(); if (preventConversion) return;
+    setError(""); if (!reason.trim()) { setError("请填写操作原因"); return; }
+    let reservation;
+    if (reserve && !uncertain) {
+      if (!readPlan.current || !canReserve) {setError("请刷新后重新选择预占仓批");return;}
+      try { reservation = readPlan.current(event.currentTarget); }
+      catch (e) { setError(e instanceof Error ? e.message : "请核对分配"); return; }
+    }
+    await mutation.submit({ companyId, id: quote.id, revision: quote.revision, action, reason,
+      ...(action === "convert" ? { orderDate: date } : {}), ...(reservation ? {reservation} : {}) }, event.currentTarget);
   }
-  return <Modal title={`${ACTIONS[action]} · ${quote.quoteNumber}`} busy={busy} onClose={onClose}><form onSubmit={submit}><fieldset disabled={busy || committed || uncertain} className={styles.fieldset}><p className={styles.confirm}>{action === "convert" ? "确认客户已接受此报价。继续将按已批准的商品和价格生成一笔真实销售订单；不会自动出库、收款或开票。" : action === "approve" ? "批准后金额和明细锁定，业务人员才能明确转为销售订单。" : action === "cancel" ? "报价将保留全部历史并标记作废，不能再转单。" : action === "return" ? "退回草稿后允许修改，修改完成需要再次提交审核。" : "提交后锁定报价明细，等待管理员审核。"}</p><div className="form-grid">{action === "convert" && <Field label="订单日期 *"><input type="date" required value={date} onChange={event => setDate(event.target.value)} /></Field>}<Field label="操作原因 *" wide><textarea required rows={3} value={reason} maxLength={500} onChange={event => setReason(event.target.value)} /></Field></div></fieldset>{error && <p className={styles.error} role="alert">{error}</p>}<div className={styles.footer}><button className="secondary-btn" type="button" data-close-dialog data-dialog-dismiss disabled={busy} onClick={onClose}>{committed ? "关闭" : "取消"}</button><button className="primary-btn" disabled={busy || committed}>{busy ? "处理中..." : committed ? "已保存" : uncertain ? "重试确认上次结果" : `确认${ACTIONS[action]}`}</button></div></form></Modal>;
+  return <Modal title={`${ACTIONS[action]} · ${quote.quoteNumber}`} busy={busy} onClose={onClose}><form onSubmit={submit}>
+    {action === "convert" && !uncertain && <CurrentReceiptNotice receipt={receipt} />}
+    <fieldset disabled={busy || committed || uncertain || preventConversion} className={styles.fieldset}>
+      {!preventConversion && <p className={styles.confirm}>{action === "convert" ? "确认客户已接受此报价。继续将按已批准的商品和价格生成一笔真实销售订单。不会自动出库、收款或开票。" : action === "approve" ? "批准后金额和明细锁定，业务人员才能明确转为销售订单。" : action === "cancel" ? "报价将保留全部历史并标记作废，不能再转单。" : action === "return" ? "退回草稿后允许修改，修改完成需要再次提交审核。" : "提交后锁定报价明细，等待管理员审核。"}</p>}
+      <div className="form-grid">{action === "convert" && <Field label="订单日期 *"><input type="date" required value={date} onChange={event => setDate(event.target.value)} /></Field>}<Field label="操作原因 *" wide><textarea required rows={3} value={reason} maxLength={500} onChange={event => setReason(event.target.value)} /></Field></div>
+      {action === "convert" && <>
+        {canReserve && <label style={{display:"flex",alignItems:"center",gap:8,margin:"10px 0"}}>
+          <input type="checkbox" style={{width:16,height:16}} checked={reserve}
+            onChange={e=>{setReserve(e.target.checked);setError("");}}/>一起预占现货
+        </label>}
+        {reserve && canReserve ? <QuoteStockReservation ref={readPlan} companyId={companyId} quote={quote}/>
+          : <p className={styles.hint}>尚未锁货。本次只生成订单，不预占现货。{!canReserve && "如需预占，请联系有库存操作和审核权限的成员。"}</p>}
+      </>}
+    </fieldset>{error && <p className={styles.error} role="alert">{error}</p>}<div className={styles.footer}><button className="secondary-btn" type="button" data-close-dialog data-dialog-dismiss disabled={busy} onClick={onClose}>{committed ? "关闭" : "取消"}</button><button className="primary-btn" disabled={busy || committed || preventConversion}>{busy ? "处理中..." : committed ? "已保存" : uncertain ? "重试确认上次结果" : `确认${ACTIONS[action]}`}</button></div></form></Modal>;
 }
 
 export default function QuotationsPage(props: Props) { return <QuotationWorkspace key={props.companyId} {...props} />; }
 
-function QuotationWorkspace({ companyId, currentUserId, permissions, onChanged, onOpenOrder, onOpenOpportunity, detailTarget }: Props) {
+function QuotationWorkspace({ companyId, currentUserId, permissions, onChanged, onOpenOrder, onOpenOpportunity, onDecision, detailTarget }: Props) {
   const [data, setData] = useState<Listing | null>(null), [detail, setDetail] = useState<Detail | null>(null), [mode, setMode] = useState<"create" | "edit" | "detail" | null>(null), [action, setAction] = useState<Action | null>(null);
   const [page, setPage] = useState(1), [jump, setJump] = useState("1"), [status, setStatus] = useState(""), [query, setQuery] = useState(""), [search, setSearch] = useState("");
   const [customerFilter, setCustomerFilter] = useState<number | null>(null);
@@ -228,7 +263,8 @@ function QuotationWorkspace({ companyId, currentUserId, permissions, onChanged, 
     if (!activePage.current) return;
     const current = ++refreshSequence.current, detailRequest = ++detailSequence.current;
     setDetail({ quotation: quote, options: detail?.options ?? data?.options }); setMode("detail"); setAction(null); setRefreshWarning("");
-    setNotice(quote.status === "converted" ? `已生成销售订单 ${quote.convertedOrderNumber}` : "报价已保存，历史版本已保留");
+    const stockNotice = quote.reservationOnConvert==="partial" ? "部分现货已预占，其余尚未锁货" : quote.reservationOnConvert==="full" ? "已预占全部现货" : "本次未预占，尚未锁货";
+    setNotice(quote.status === "converted" ? `已生成销售订单 ${quote.convertedOrderNumber} · ${stockNotice}` : "报价已保存，历史版本已保留");
     const refreshDetail = async () => {
       const result = checkedDetail(await api<Detail>(`/api/quotations?companyId=${companyId}&id=${quote.id}`));
       if (result.quotation.id !== quote.id) throw new Error("报价详情与已保存记录不一致");
@@ -240,6 +276,7 @@ function QuotationWorkspace({ companyId, currentUserId, permissions, onChanged, 
     if (failures.length) setRefreshWarning(`报价已保存成功，但部分列表、详情或首页未刷新：${failures.join("；")}。请刷新页面，无需重复提交。`);
   }
   const quote = detail?.quotation, owned = quote && (quote.createdByUserId === currentUserId || canApprove), pages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));
+  const currentReceipt = useCurrentReceipt(companyId, mode === "detail" && !action ? quote : undefined);
   const columns: TableColumn<Quote>[] = [
     { key: "quoteNumber", label: "报价单号", defaultWidth: 200, minWidth: 120, requiredVisible: true, render: item => <button type="button" className={styles.link} onClick={() => void open(item.id)}>{item.quoteNumber}</button> },
     { key: "customer", label: "客户 / 采购部门", defaultWidth: 240, render: item => <>{item.customerName}<small className="block-small">{item.orgUnitName || "未指定部门"}</small></> },
@@ -257,11 +294,23 @@ function QuotationWorkspace({ companyId, currentUserId, permissions, onChanged, 
     <ConfigurableDataTable tableId="quotations.list" tableLabel="销售报价" columns={columns} rows={loading ? [] : data?.quotations ?? []} rowKey="id" className={styles.table} loading={loading} empty={<div className={styles.empty}><FileText size={25} /><strong>暂无报价</strong></div>} />
     <div className={styles.pagination}><span>共 {data?.total ?? 0} 条 · 第 {page} / {pages} 页</span><button className="icon-only" aria-label="上一页" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}><ChevronLeft size={16} /></button><button className="icon-only" aria-label="下一页" disabled={page >= pages || loading} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></button><form data-workspace-filter onSubmit={event => { event.preventDefault(); setPage(Math.max(1, Math.min(pages, Math.trunc(Number(jump) || 1)))); }}><input type="number" min="1" max={pages} value={jump} aria-label="跳转页码" onChange={event => setJump(event.target.value)} /><button className="button-link">跳转</button></form></div></article>
     {quote && mode === "detail" && !action && <Modal title={`${quote.quoteNumber} · ${STATUS[quote.status]}`} onClose={closeDetail}><div className={styles.summary}><div><span>报价客户</span><strong>{quote.customerName}</strong></div><div><span>采购部门</span><strong>{quote.orgUnitName || "未指定"}</strong></div><div><span>含税合计</span><strong>{money(quote.amountIncludingTax)}</strong></div><div><span>有效期至</span><strong>{quote.validUntil}{quote.expired ? " · 已过期" : ""}</strong></div><div><span>关联商机</span><strong>{quote.opportunityTitle || "无"}</strong></div><div><span>制单人</span><strong>{quote.createdBy}</strong></div><div><span>批准人</span><strong>{quote.approvedBy || "待审核"}</strong></div><div><span>版本</span><strong>v{quote.revision}</strong></div></div>
-    <div className={styles.detailActions}>{canWrite && owned && quote.status === "draft" && <><button className="secondary-btn" onClick={() => { detailSequence.current++; setMode("edit"); }}>修改草稿</button><button className="primary-btn" disabled={quote.expired} onClick={() => { detailSequence.current++; setAction("submit"); }}>提交审核</button></>}{canApprove && quote.status === "submitted" && <><button className="primary-btn" disabled={quote.expired} onClick={() => { detailSequence.current++; setAction("approve"); }}>批准报价</button><button className="secondary-btn" onClick={() => { detailSequence.current++; setAction("return"); }}>退回草稿</button></>}{canWrite && quote.status === "approved" && <button className="primary-btn" disabled={quote.expired} onClick={() => { detailSequence.current++; setAction("convert"); }}>确认成交并转订单</button>}{canWrite && ((owned && ["draft", "submitted"].includes(quote.status)) || (canApprove && quote.status === "approved")) && <button className="danger-btn" onClick={() => { detailSequence.current++; setAction("cancel"); }}>作废报价</button>}{quote.convertedOrderId && onOpenOrder && <button className="primary-btn" data-dialog-dismiss onClick={() => { detailSequence.current++; setMode(null); onOpenOrder(quote.convertedOrderId!); }}>查看销售订单</button>}</div>
+    <CurrentReceiptNotice receipt={currentReceipt} />
+    <div className={styles.detailActions}>
+      {onDecision && !["cancelled","converted"].includes(quote.status) &&
+        <button type="button" className="secondary-btn" data-dialog-dismiss onClick={()=>{detailSequence.current++; setMode(null); onDecision(quote.id);}}>接单推演</button>}
+      {canWrite && owned && quote.status === "draft" && <><button className="secondary-btn" onClick={() => { detailSequence.current++; setMode("edit"); }}>修改草稿</button><button className="primary-btn" disabled={quote.expired} onClick={() => { detailSequence.current++; setAction("submit"); }}>提交审核</button></>}{canApprove && quote.status === "submitted" && <><button className="primary-btn" disabled={quote.expired} onClick={() => { detailSequence.current++; setAction("approve"); }}>批准报价</button><button className="secondary-btn" onClick={() => { detailSequence.current++; setAction("return"); }}>退回草稿</button></>}{canWrite && quote.status === "approved" && <button className="primary-btn" disabled={quote.expired || currentReceipt.blocked} onClick={() => { detailSequence.current++; setAction("convert"); }}>确认成交并转订单</button>}{canWrite && ((owned && ["draft", "submitted"].includes(quote.status)) || (canApprove && quote.status === "approved")) && <button className="danger-btn" onClick={() => { detailSequence.current++; setAction("cancel"); }}>作废报价</button>}{quote.convertedOrderId && onOpenOrder && <button className="primary-btn" data-dialog-dismiss onClick={() => { detailSequence.current++; setMode(null); onOpenOrder(quote.convertedOrderId!); }}>查看销售订单</button>}</div>
     {canExport && <section aria-label={`当前报价版本 v${quote.revision} 输出`}><p className="muted">当前版本 v{quote.revision}</p><QuotationOutputActions companyId={companyId} quotationId={quote.id} revision={quote.revision} canExport={canExport} /></section>}
+    <QuotationReceipts key={quote.id} companyId={companyId} currentUserId={currentUserId} permissions={permissions}
+      id={quote.id} expectedRevision={quote.revision} onChanged={onChanged} onReceiptChanged={currentReceipt.refresh} />
+    {quote.convertedOrderId && (permissions.includes("inventory.read")
+      ? <ConvertedStockStatus key={quote.convertedOrderId} companyId={companyId} orderId={quote.convertedOrderId}/>
+      : <p className={styles.note}>转单不会自动锁货，实际预占请联系仓库核对。</p>)}
+    {!["cancelled", "converted"].includes(quote.status) && <OrderCheckPreview
+      key={quote.id + "-" + quote.revision} companyId={companyId} permissions={permissions} customerId={quote.customerId}
+      amountIncludingTax={quote.amountIncludingTax} quotationId={quote.id} quotationRevision={quote.revision} items={quote.lines ?? []} />}
     {quote.opportunityId && onOpenOpportunity && <p><button type="button" className={styles.link} data-dialog-dismiss onClick={() => { detailSequence.current++; setMode(null); onOpenOpportunity(quote.opportunityId!); }}>查看关联商机：{quote.opportunityTitle}</button></p>}
     {quote.convertedOrderNumber && <p className={styles.success}>已转换为销售订单 {quote.convertedOrderNumber}，不会重复生成。</p>}<QuotationFields values={quote.customValues} labels={quote.customLabels} /><QuoteLines lines={quote.lines ?? []} labels={quote.lineCustomLabels} /><p className={styles.note}>{quote.notes || "无备注"}</p><section className={styles.history}><h3>变更历史<small>最近 100 个版本</small></h3>{quote.versions?.map(version => <details key={version.revision} className={styles.receipt}><summary>v{version.revision} · {ACTIONS[version.action]} · {version.actor}<span>{new Date(version.createdAt).toLocaleString("zh-CN")}</span></summary><div className={styles.receiptMeta}>{version.reason}<br />客户：{version.snapshot.customerName}　部门：{version.snapshot.orgUnitName || "无"}　有效期：{version.snapshot.validUntil}　状态：{STATUS[version.snapshot.status]}<br />{version.snapshot.notes}</div><QuotationFields values={version.snapshot.customValues} labels={version.snapshot.customLabels} /><QuoteLines lines={version.snapshot.lines ?? []} labels={version.snapshot.lineCustomLabels} />{canExport && <section aria-label={`历史报价版本 v${version.revision} 输出`}><p className="muted">历史版本 v{version.revision}</p><QuotationOutputActions companyId={companyId} quotationId={quote.id} revision={version.revision} canExport={canExport} /></section>}</details>)}</section><div className={styles.footer}><button className="secondary-btn" data-dialog-dismiss onClick={closeDetail}>关闭</button></div></Modal>}
     {(mode === "create" || (mode === "edit" && quote)) && <Draft key={quote?.id ?? "new"} companyId={companyId} quote={mode === "edit" ? quote : undefined} initialOptions={detail?.options ?? data?.options ?? EMPTY} onClose={() => setMode(quote ? "detail" : null)} onSaved={saved} />}
-    {quote && action && <ActionDialog companyId={companyId} quote={quote} action={action} onClose={() => setAction(null)} onSaved={saved} />}
+    {quote && action && <ActionDialog key={quote.id+"-"+quote.revision+"-"+action} companyId={companyId} quote={quote} action={action} permissions={permissions} onClose={() => setAction(null)} onSaved={saved} />}
   </div>;
 }

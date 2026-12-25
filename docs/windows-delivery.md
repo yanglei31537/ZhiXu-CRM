@@ -1,6 +1,38 @@
 # Windows 安装与交接
 
-本指南面向自行构建和部署智序企业管理系统的维护人员。版本目录名示例为 'ZhiXuSystem-1.2.0'。源码仓库不提供签名证书、运行时安装介质、预设口令或用户数据。使用及分发须遵守仓库根目录的许可，禁止直接或间接收费。
+本指南面向自行构建和部署智序企业管理系统的维护人员。版本目录名示例为 'ZhiXuSystem-2.2.0'。源码仓库不提供签名证书、运行时安装介质、预设口令或用户数据。使用及分发须遵守仓库根目录的许可，禁止直接或间接收费。
+
+## 2.2 正式本地版
+
+使用锁定依赖，在独立空目录构建。设置 `ZHIXU_BUILD_RUNTIME_RESOURCES` 指向包含 `runtime-manifest.json` 的已核验运行时目录，设置 `ZHIXU_BUILD_ELECTRON_DIST` 指向 Electron 45.2.3 的 Windows x64 分发目录。也可以按构建脚本准备完整的离线服务包和匹配的 Visual C++ 运行库。
+
+```powershell
+$build = 'D:\ZhiXuBuild\Local-2.2.0'
+node scripts/build-local-desktop.mjs prepare $build --webpack
+node scripts/build-local-desktop.mjs stage $build
+npm exec --yes --package=electron-builder@26.18.0 -- electron-builder --projectDir "$build\desktop" --config "$build\electron-builder.json" --win nsis --x64 --publish never
+node scripts/audit-local-package.mjs "$build\installer\win-unpacked\resources"
+```
+
+首次启动时按提示修改临时密码。普通快捷方式打开当前 Windows 用户的 `ZhiXu-Local` 目录。需要保留旧工作区时，请在快捷方式的目标路径后添加空格和 `--independent-workspace`，单独使用 `ZhiXu-Local-2.2-Independent`。两个目录位于 `%APPDATA%` 下，数据不会自动合并。公司多人共用请按[公司服务器安装教程](install.md)部署。
+
+## 2.1 独立体验版
+
+如仅需试用，请在独立构建目录执行 `node scripts/build-local-desktop.mjs prepare "<绝对目录>" --preview`，再使用相同目录执行 `stage`。重新构建快照时仍需传 `--preview`。本机须先具备锁定的构建依赖，以及脚本要求的已核验运行时。使用生成的 electron-builder 配置并关闭自动发布。完成后运行 `node scripts/audit-local-package.mjs "<资源目录>"`，再在隔离临时目录运行 `scripts/verify-local-desktop.mjs`。
+
+独立体验版使用单独的应用标识 `cn.zhixu.trial21` 和 `%APPDATA%\ZhiXu-CRM-Trial-2-1`。不要选择现有系统的安装目录。正式本地版不加预览标志，企业共享版按[服务器安装指南](install.md)部署。
+
+### 验收中文安装路径
+
+请在最终交付目录做首次启动测试，至少覆盖含中文和空格的资源路径。仅在英文构建目录测试可能遗漏初始化错误。验证脚本会直接加载交付包中的启动代码与后台进程，请仅使用本次构建且已核验的资源。
+
+```powershell
+$env:ZHIXU_VALIDATION_ROOT = Join-Path $env:TEMP 'zhixu-validation'
+$run = Join-Path $env:ZHIXU_VALIDATION_ROOT ("全新用户 " + [guid]::NewGuid().ToString('N'))
+node scripts/verify-local-desktop.mjs "D:\应用 测试\Windows-免安装\resources" $run
+```
+
+将示例路径替换为实际交付包的 `resources`。验证使用新目录，保留演练结果。只在首次初始化需要时，程序才为 PostgreSQL 自带的 `share` 文件创建临时英文路径，用完即移除。现有数据库目录保持原位。测试后还应从主程序确认登录界面出现，窗口有响应不足以证明初始化成功。
 
 ## 选择部署方式
 

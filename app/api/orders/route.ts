@@ -1,6 +1,8 @@
 import { ensureDatabase, jsonError } from "../../../db/runtime";
 import { AuthError, requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../lib/auth";
 import { getOrderList } from "../../../lib/order-list-service";
+import { readBoundedJsonRequest } from "../../../lib/bounded-json-request";
+import { prepareEvidence, saveEvidence } from "../../../lib/order-evidence";
 import { noStore } from "../../../lib/enterprise-api-security";
 import { commitPreparedSalesOrder, OrderCreateError, prepareSalesOrder } from "../../../lib/order-create";
 
@@ -18,13 +20,18 @@ export async function POST(request: Request) {
   try {
     requireMutationOrigin(request);
     const caller = await requireUser(request);
-    const payload = await request.json() as Record<string, unknown>;
+    const payload = await readBoundedJsonRequest(request, 20 * 1024 * 1024) as Record<string, unknown>;
     const order = prepareSalesOrder(payload, caller.user.id);
     const { companyId } = order;
     const auth = await requireCompanyPermission(request, companyId, "orders.write");
     if (auth.user.id !== caller.user.id) throw new AuthError("当前账号已变化，请重新登录", 403, "account_changed");
     const db = await ensureDatabase();
-    const result = await db.transaction(async transaction => commitPreparedSalesOrder(transaction, order));
+    const evidence = await prepareEvidence(payload.evidence);
+    const result = await db.transaction(async transaction => {
+      const receipt = await commitPreparedSalesOrder(transaction, order);
+      if (!receipt.replayed && evidence.length) await saveEvidence(transaction, companyId, receipt.order.id, evidence);
+      return receipt;
+    });
     return noStore(Response.json(result, { status: result.replayed ? 200 : 201 }));
   } catch (error) {
     if (error instanceof OrderCreateError) return Response.json({ error: error.message }, { status: error.status });

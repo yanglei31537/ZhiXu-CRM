@@ -11,7 +11,7 @@ type Message = {
   receivedAt: string; attachments: number; truncated: boolean;
 };
 type Scope = { companyId: number; userId: number; admin: boolean };
-type Stored = { status: "stored" | "skipped" | "duplicate"; id?: number };
+type Stored = { status: "stored" | "queued" | "skipped" | "duplicate"; id?: number };
 type InboxRow = {
   id: number; customer_id: number; customer: string; code: string; contact: string; from_email: string;
   subject: string; body_text: string; received_at: Date | string; attachments: number;
@@ -30,6 +30,12 @@ export async function storeIncoming(db: PostgresDatabase, source: Source, messag
   const { companyId, revision, uidValidity, username, uid, actorId } = source;
   const from = message.from.trim();
   const when = new Date(message.receivedAt);
+  // The IMAP reader rejects reports, malformed MIME and automatic headers.
+  // Keep the persistence boundary safe for other ingestion callers as well.
+  if (/^(?:mailer-daemon|postmaster|no[._-]?reply|do[._-]?not[._-]?reply)@/i.test(from) ||
+      /^(?:自动回复|自动答复|已读回执|送达回执|自动回执|auto(?:matic)?[ -]?repl(?:y|ies)|out of office|delivery status notification|undeliverable)(?:[：:\s(（]|$)/i.test(message.subject.trim()) ||
+      !message.text.replaceAll("\0", "").trim() || /[\r\n\0]/.test(message.messageId + uidValidity) ||
+      message.messageId.length > 500 || from.length > 254) return { status: "skipped" };
   if (!Number.isSafeInteger(uid) || uid < 1 || uid > 4294967295 || !uidValidity.trim() || uidValidity.length > 128 ||
       validateEmailAddress(from) || !Number.isSafeInteger(message.attachments) || message.attachments < 0 ||
       message.attachments > 2147483647 || !Number.isFinite(when.getTime()) || when.getUTCFullYear() < 1900 ||
@@ -60,10 +66,30 @@ export async function storeIncoming(db: PostgresDatabase, source: Source, messag
     const mailbox = digest(JSON.stringify([config.host.toLowerCase(), username]));
     const messageId = message.messageId.trim().replace(/^<([^<>]+)>$/, "$1").trim();
     const messageHash = messageId ? digest(messageId) : null;
+    const identity = [companyId, mailbox, uidValidity, uid, messageHash];
     const duplicate = await tx.prepare(`SELECT id FROM customer_inbox_messages WHERE company_id=?
+      AND ((mailbox_hash=? AND uid_validity=? AND uid=?) OR message_id_hash=?)
+      UNION ALL SELECT id FROM crm_inbox_pending WHERE company_id=?
       AND ((mailbox_hash=? AND uid_validity=? AND uid=?) OR message_id_hash=?) LIMIT 1`)
-      .bind(companyId, mailbox, uidValidity, uid, messageHash).first();
+      .bind(...identity, ...identity).first();
     if (duplicate) return { status: "duplicate" };
+    const cleanText = message.text.replaceAll("\0", "");
+    const body = clip(cleanText, 12000);
+    const subject = clip(message.subject.replace(/[\r\n\0]/g, " "), 500);
+    const truncated = message.truncated || body.length !== cleanText.length || subject.length !== message.subject.length;
+    const queue = async (cause: "unknown" | "multiple" | "inactive"): Promise<Stored> => {
+      const queued = await tx.prepare(`INSERT INTO crm_inbox_pending
+        (company_id,mailbox_hash,uid_validity,uid,message_id_hash,from_email,subject,body_text,received_at,attachments,truncated,cause)
+        VALUES (?,?,?,?,?,?,?,?,?::timestamptz,?,?,?) RETURNING id`)
+        .bind(companyId, mailbox, uidValidity, uid, messageHash, from, subject, body, when.toISOString(),
+          message.attachments, truncated ? 1 : 0, cause).first<{ id: number }>();
+      if (!queued) throw new Error("pending_inbox_insert_failed");
+      await tx.prepare(`INSERT INTO audit_logs(company_id,actor_user_id,actor,action,entity_type,entity_id)
+        VALUES (?,?,?,'inbox_queue','crm_inbox_pending',?)`)
+        .bind(companyId, actorId, config.display_name, String(queued.id)).run();
+      // No CRM activity, recipient assignment or AI summary until a human verifies this message.
+      return { status: "queued" };
+    };
 
     // Count candidates before checking their owners. A second active contact
     // with a disabled owner still makes the sender ambiguous.
@@ -72,12 +98,12 @@ export async function storeIncoming(db: PostgresDatabase, source: Source, messag
       WHERE ct.company_id=? AND ct.status='active' AND ct.email<>'' AND lower(btrim(ct.email))=lower(?)
         AND c.status<>'archived' LIMIT 2 FOR SHARE OF ct,c`)
       .bind(companyId, from).all<{ id: number; customer_id: number; owner_user_id: number }>();
-    if (contacts.results.length !== 1) return { status: "skipped" };
+    if (contacts.results.length !== 1) return queue(contacts.results.length ? "multiple" : "unknown");
     const { id: contactId, customer_id: customerId, owner_user_id: ownerUserId } = contacts.results[0];
     const owner = await tx.prepare(`SELECT cm.user_id FROM company_members cm JOIN users u ON u.id=cm.user_id
       WHERE cm.company_id=? AND cm.user_id=? AND cm.status='active' AND u.status='active' FOR SHARE OF cm,u`)
       .bind(companyId, ownerUserId).first();
-    if (!owner) return { status: "skipped" };
+    if (!owner) return queue("inactive");
 
     // Only fixed text is ever copied to CRM versions, mutation receipts and
     // activity history. Receiving a message does not prove the sender's identity.
@@ -88,10 +114,6 @@ export async function storeIncoming(db: PostgresDatabase, source: Source, messag
       customerId, contactId, ownerUserId, occurredDate, subject: "收到客户来信，详情见客户来信",
       content: "入站来信，未核实发件人身份", reason: "自动登记客户来信",
     });
-    const cleanText = message.text.replaceAll("\0", "");
-    const body = clip(cleanText, 12000);
-    const subject = clip(message.subject.replace(/[\r\n\0]/g, " "), 500);
-    const truncated = message.truncated || body.length !== cleanText.length || subject.length !== message.subject.length;
     const saved = await tx.prepare(`INSERT INTO customer_inbox_messages
       (company_id,customer_id,contact_id,activity_id,mailbox_hash,uid_validity,uid,message_id_hash,
        from_email,subject,body_text,received_at,attachments,truncated)

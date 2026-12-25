@@ -14,14 +14,14 @@
 
 ## 1. Build the Windows installation bundle
 
-A release engineer does this once. **The v1.2.0 source ZIP does not include prebuilt installers.** Use a clean build machine and a fresh source directory. Keep company files, backups, real settings and signing keys out of the source tree.
+A release engineer does this once. **The v2.2.0 source ZIP does not include prebuilt installers.** Use a clean build machine and a fresh source directory. Keep company files, backups, real settings and signing keys out of the source tree.
 
 ### Get the source and tools
 
-[Download the ZIP](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) and open the extracted folder that contains `package.json`. Alternatively, use Git.
+[Download the ZIP](https://github.com/yanglei31537/ZhiXu-CRM/archive/refs/heads/main.zip) and open the extracted folder that contains `package.json`. Alternatively, use Git.
 
 ```sh
-git clone --depth 1 --branch main https://github.com/yanglei131537-debug/ZhiXu-CRM.git
+git clone --depth 1 --branch main https://github.com/yanglei31537/ZhiXu-CRM.git
 cd ZhiXu-CRM
 ```
 
@@ -42,7 +42,7 @@ Obtain the Windows x64 Node.js 24 ZIP, PostgreSQL 17 binaries ZIP, Caddy 2.x exe
 Use a valid code-signing certificate with its private key in the Windows Personal certificate store. Adjust the paths and replace all six placeholders. The first four values are 64-digit hexadecimal file digests. The certificate thumbprint is 40 hexadecimal digits. The build script expects an `http://` timestamp service URL approved by your signing authority. Employees still use HTTPS for CRM access.
 
 ```powershell
-$bundle = 'C:\ZhiXuBuild\ZhiXuSystem-1.2.0'
+$bundle = 'C:\ZhiXuBuild\ZhiXuSystem-2.2.0'
 $options = @{
     ReleaseTier                    = 'Formal'
     OutputDirectory                = $bundle

@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { appendFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile, rename, stat, unlink, copyFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, realpath, rename, rmdir, stat, symlink, unlink, copyFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 export const cleanEnvironment = overrides => ({ ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -26,6 +27,50 @@ function command(executable, args, env, timeout = 90000) {
     child.once('error', () => { clearTimeout(timer); reject(new Error('local_command_start_failed')); });
     child.once('close', code => { clearTimeout(timer); resolve(code); });
   });
+}
+
+// initdb embeds paths to its SQL input files in a UTF-8 bootstrap script.
+// Windows builds can encode a Chinese installation path using the system code
+// page instead. Point only -L at a temporary, ASCII-named view of that same
+// share directory. Never alias PGDATA, credentials or the running server.
+export async function withInitdbInput(share, profile, run, temp = tmpdir()) {
+  const ascii = value => /^[\x20-\x7e]+$/.test(value);
+  if (process.platform !== 'win32' || ascii(share)) return run([]);
+  const parent = [profile, temp].find(dir => path.isAbsolute(dir) && ascii(dir));
+  // On UTF-8 Windows the original path may still work without an ASCII temp path.
+  if (!parent) return run([]);
+  const dir = await mkdtemp(path.join(parent, '.zhixu-init-'));
+  const input = path.join(dir, 'share');
+  try {
+    await symlink(share, input, 'junction');
+    try {
+      if (path.relative(await realpath(share), await realpath(input)) !== '') {
+        throw new Error('local_database_input_path_mismatch');
+      }
+      return await run(['-L', input]);
+    } finally {
+      await unlink(input);
+    }
+  } finally {
+    await rmdir(dir);
+  }
+}
+
+// A busy disk can take more than 30 seconds to flush a shutdown checkpoint.
+// Wait once for the profile we started. A timeout must never trigger a forced
+// shutdown, a second stop signal, or a search for other PostgreSQL instances.
+export async function stopOwnedDatabase(pgCtl, data, env, run = command) {
+  const waitSeconds = 120;
+  try {
+    const code = await run(pgCtl, ['stop', '-D', data, '-m', 'fast', '-w', '-t', String(waitSeconds)],
+      env, (waitSeconds + 10) * 1000);
+    if (code === 0) return;
+  } catch (error) {
+    if (error?.message !== 'local_command_timeout') throw error;
+  }
+  // pg_ctl status returns 3 for a stopped instance, 4 for invalid data.
+  const state = await run(pgCtl, ['status', '-D', data], env, 15000);
+  if (state !== 3) throw new Error('local_database_stop_failed');
 }
 
 /** Owns only this edition's new per-user database. Never reads .env or an installed company server. */
@@ -64,10 +109,7 @@ export async function startLocalRuntime({ resourcesRoot, dataRoot, onProgress = 
       const exit = new Promise(resolve => web.once('exit', resolve)); web.kill();
       await Promise.race([exit, new Promise(resolve => setTimeout(resolve, 4000))]);
     }
-    if (startedDatabase) {
-      const code = await command(pg('pg_ctl'), ['stop', '-D', data, '-m', 'fast', '-w', '-t', '30'], env, 35000);
-      if (code !== 0) throw new Error('local_database_stop_failed');
-    }
+    if (startedDatabase) await stopOwnedDatabase(pg('pg_ctl'), data, env);
   })();
   try {
     if (!await exists(path.join(data, 'PG_VERSION'))) {
@@ -76,8 +118,10 @@ export async function startLocalRuntime({ resourcesRoot, dataRoot, onProgress = 
       const passwordFile = path.join(dataRoot, '.database-initial-password');
       await writeFile(passwordFile, config.databasePassword, { mode: 0o600 });
       try {
-        const code = await command(pg('initdb'), ['-D', data, '-U', 'zhixu_local', '--pwfile', passwordFile,
-          '--auth-host=scram-sha-256', '--auth-local=scram-sha-256', '--encoding=UTF8', '--locale=C'], env);
+        const share = path.join(runtime, 'postgresql', 'share');
+        const code = await withInitdbInput(share, dataRoot, input =>
+          command(pg('initdb'), [...input, '-D', data, '-U', 'zhixu_local', '--pwfile', passwordFile,
+            '--auth-host=scram-sha-256', '--auth-local=scram-sha-256', '--encoding=UTF8', '--locale=C'], env));
         if (code !== 0) throw new Error('local_database_initialize_failed');
       } finally { await unlink(passwordFile).catch(() => {}); }
     }
@@ -111,6 +155,7 @@ export async function startLocalRuntime({ resourcesRoot, dataRoot, onProgress = 
     }
     const port = await freePort(), serverUrl = `http://127.0.0.1:${port}`;
     const webEnv = cleanEnvironment({ NODE_ENV: 'production', APP_ENV: 'production', ZHIXU_LOCAL_DESKTOP: '1',
+      ZHIXU_LOCAL_TRIAL: release.trial === true ? '1' : '0',
       ZHIXU_LOCAL_RESOURCES: resourcesRoot, ZHIXU_LOCAL_VERSION: release.version,
       HOSTNAME: '127.0.0.1', PORT: String(port), NEXT_TELEMETRY_DISABLED: '1', DEMO_MODE: 'false',
       DATABASE_URL: `postgresql://zhixu_local:${config.databasePassword}@127.0.0.1:${config.databasePort}/zhixu_local`,

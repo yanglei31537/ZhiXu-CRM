@@ -104,6 +104,31 @@ test('user/company/module window identities stay separate and children cannot ch
   assert.equal(h.manager.size, 5);
 });
 
+test('native chat is resizable, restores drafts by focus and stays isolated by account and company', async () => {
+  const h = fixture(); await h.manager.loadRoot();
+  const root = h.event(h.windows[0]), chat = { module: 'chat' };
+  await h.manager.openBusinessWindow(root, request(chat));
+  const win = h.windows[1], visits = [...win.loads], focuses = win.focusCount;
+  assert.equal(win.options.title, '智序 · 内部聊天');
+  assert.equal(win.options.parent, undefined);
+  assert.equal(win.options.titleBarOverlay.height, 44);
+  for (const key of ['movable', 'resizable', 'minimizable']) assert.notEqual(win.options[key], false);
+  assert.deepEqual([win.options.width, win.options.height, win.options.minWidth], [960, 760, 560]);
+  assert.equal(new URL(win.webContents.getURL()).hash, '#/chat');
+  win.minimized = true;
+  assert.deepEqual(await h.manager.openBusinessWindow(root, request(chat)), { opened: true });
+  assert.equal(win.minimized, false); assert.equal(win.focusCount, focuses + 1);
+  assert.deepEqual(win.loads, visits); assert.equal(h.windows.length, 2);
+  for (const scope of [{ companyId: 51 }, { userId: 8 }]) {
+    assert.equal((await h.manager.openBusinessWindow(h.event(win), request(chat, scope))).opened, false);
+    assert.equal((await h.manager.openBusinessWindow(root, request(chat, scope))).opened, true);
+  }
+  assert.equal(h.windows.length, 4);
+  assert.equal(new Set(h.windows.map(w => w.webContents.getURL())).size, 4);
+  assert.deepEqual(safeWindowBounds({ x: 10, y: 40, width: 375, height: 410 }, 0, protocol.CHAT_WINDOW_SIZE),
+    { x: 10, y: 40, width: 375, height: 410, minWidth: 375, minHeight: 410 });
+});
+
 test('assistant is independent, restores without reload, and follows a scoped child back to review', async () => {
   const h = fixture(); await h.manager.loadRoot();
   const root = h.event(h.windows[0]);
@@ -226,6 +251,36 @@ test('each custom function gets a separate native window and revisiting it only 
   await h.manager.openBusinessWindow(root, custom(41));
   assert.equal(h.windows.length, 3); assert.equal(first.focusCount, previous + 1);
   assert.deepEqual(first.loads, visits); assert.deepEqual(first.webContents.sent, []);
+});
+
+test('browser chat keeps one named popup, refuses a changed target and reports blocked opens for inline fallback', async t => {
+  const previous = globalThis.window;
+  t.after(() => { if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  const visits = [], target = { module: 'chat' };
+  let focuses = 0, loads = 0;
+  const child = {
+    location: { href: 'about:blank', replace(url) { child.location = new URL(url); loads++; } },
+    focus() { focuses++; },
+  };
+  globalThis.window = {
+    location: new URL(serverUrl), screen: { availWidth: 1440, availHeight: 900 },
+    open(...args) { visits.push(args); return child; },
+  };
+  for (let i = 0; i < 2; i++) assert.deepEqual(await openDesktopBusinessWindow(request(target)), { opened: true });
+  assert.deepEqual(visits[0], visits[1]);
+  assert.deepEqual(visits[0].slice(0, 2), ['', 'zhixu-business-c50-u7-chat']);
+  assert.match(visits[0][2], /popup=yes,width=960,height=760,resizable=yes/);
+  assert.equal(child.location.hash, '#/chat');
+  assert.equal(loads, 1); assert.equal(focuses, 2);
+  for (const scope of [{ companyId: 51 }, { userId: 8 }]) {
+    assert.equal((await openDesktopBusinessWindow(request(target, scope))).opened, false);
+    assert.notEqual(visits.at(-1)[1], visits[0][1]);
+  }
+  child.location.hash = '#/orders';
+  assert.equal((await openDesktopBusinessWindow(request(target))).opened, false);
+  assert.equal(focuses, 2);
+  globalThis.window.open = () => null;
+  assert.equal((await openDesktopBusinessWindow(request(target))).opened, false);
 });
 
 test('browser reuses only the exact custom function and never resets a live form', async t => {

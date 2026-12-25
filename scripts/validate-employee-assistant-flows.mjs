@@ -4,6 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import nodemailer from 'nodemailer';
+import sharp from 'sharp';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 
@@ -148,10 +149,11 @@ try {
   const customerId = await insert("INSERT INTO customers(company_id,customer_group_id,code,name) VALUES ($1,$2,'TEST','纸单客户')", [companyId, groupId]);
   assert.ok(customerId);
   const orgUnitId = await insert("INSERT INTO customer_org_units(company_id,customer_group_id,customer_id,code,name) VALUES ($1,$2,$3,'PUR','采购部')", [companyId, groupId, customerId]);
-  await pool.query("INSERT INTO service_configs(company_id,name,provider,protocol,base_url,model,api_key_encrypted,enabled,status,max_retries) VALUES ($1,'测试视觉','custom','multipart_json','http://127.0.0.1:9999/vision','test',$2,1,'active',0)", [companyId, await encryptSecret('test-only-no-real-key')]);
+  const vision = await insert("INSERT INTO service_configs(company_id,name,provider,protocol,base_url,model,api_key_encrypted,enabled,status,max_retries,last_test_status) VALUES ($1,'测试视觉','custom','multipart_json','http://127.0.0.1:9999/vision','test',$2,1,'active',0,'success')", [companyId, await encryptSecret('test-only-no-real-key')]);
+  await pool.query("INSERT INTO ai_service_routes(company_id,intake_id) VALUES ($1,$2)", [companyId, vision]);
   const conversationId = randomUUID();
   await expect(await assistant.POST(req('/api/assistant', { action: 'create', companyId, conversationId })));
-  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6zQAAAAASUVORK5CYII=', 'base64');
+  const png = await sharp({ create: { width: 60, height: 40, channels: 3, background: '#f2b021' } }).png().toBuffer();
   let calls = 0, providerFailure = false;
   globalThis.fetch = async (url, options) => {
     assert.equal(String(url), 'http://127.0.0.1:9999/vision'); calls++;
@@ -189,14 +191,59 @@ try {
   assert.ok(!JSON.stringify(broken).includes('test-only-no-real-key'));
   pass('provider failure is visible, no orphan review/document, no formal order or credential leakage');
   const reviewId = captured.task.result.reviewId;
+  const reviewPhotos = await import('../app/api/reviews/[id]/image/route.ts');
+  const orderPhotos = await import('../app/api/orders/[id]/evidence/route.ts');
+  const image = await reviewPhotos.GET(req(`/api/reviews/${reviewId}/image?companyId=${companyId}`, null, ownerCookie, 'GET'), context(reviewId));
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('Content-Type'), 'image/jpeg');
+  const before = Buffer.from(await image.arrayBuffer());
+  assert.equal((await sharp(before).metadata()).width, 60);
+  const evidence = await one("SELECT count(*)::int AS n FROM capture_images WHERE company_id=$1 AND actor_id=$2 AND origin='ai_assistant'", [companyId, ownerId]);
+  assert.equal(evidence.n, 1);
   const correction = { rows: [{ customerId, orgUnitId }] };
   await expect(await approve.POST(req(`/api/reviews/${reviewId}/approve`, correction, employeeCookie), context(reviewId)), 403);
   await expect(await approve.POST(req(`/api/reviews/${reviewId}/approve`, correction), context(reviewId)), 201);
-  const posted = await one('SELECT order_date,customer_id,org_unit_id,amount_including_tax FROM orders WHERE company_id=$1', [companyId]);
+  const posted = await one('SELECT id,order_date,customer_id,org_unit_id,amount_including_tax FROM orders WHERE company_id=$1', [companyId]);
+  const path = `/api/orders/${posted.id}/evidence?companyId=${companyId}`;
+  const summary = await expect(await orderPhotos.GET(req(path, null, ownerCookie, 'GET'), context(posted.id)));
+  assert.equal(summary.count, 1);
+  assert.match(summary.note, /AI 助手/);
+  const attachment = await orderPhotos.GET(req(path + '&image=1', null, ownerCookie, 'GET'), context(posted.id));
+  assert.equal(attachment.status, 200);
+  assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), before);
+  pass('approved assistant order links the same single preview through retries and failed recognition');
   assert.equal(posted.order_date, '2016-02-03'); assert.equal(posted.customer_id, customerId); assert.equal(posted.org_unit_id, orgUnitId); assert.equal(Number(posted.amount_including_tax), 120);
   await expect(await approve.POST(req(`/api/reviews/${reviewId}/approve`, correction), context(reviewId)), 409);
   assert.equal((await one('SELECT count(*) AS n FROM orders WHERE company_id=$1', [companyId])).n, 1);
   pass('assistant photo review posts exactly one historical order with correct customer/department and approval permission');
+  // Two customer PO numbers on one photographed statement must share one source image.
+  globalThis.fetch = async url => {
+    assert.equal(String(url), 'http://127.0.0.1:9999/vision');
+    return Response.json({ schemaVersion: 2, documentType: 'summary_table', customerName: '纸单客户',
+      orderDate: '2016-02-04', amountIncludingTax: 240, taxRate: 0, confidence: .99,
+      rows: [1,2].map(rowNumber => ({ rowNumber, rowType: 'detail', customerName: '纸单客户', departmentName: '采购部',
+        customerOrderNumber: 'SPLIT-' + rowNumber, orderDate: '2016-02-04', productCode: 'P1', productName: '配件',
+        quantity: 3, unit: '个', unitPriceIncludingTax: 40, amountIncludingTax: 120, taxRate: 0, confidence: .99 })) });
+  };
+  const another = await sharp({ create: { width: 75, height: 110, channels: 3, background: '#5271c0' } }).png().toBuffer();
+  const split = await expect(await paperPost(randomUUID(), another));
+  assert.equal(split.task.status, 'completed');
+  const splitId = split.task.result.reviewId;
+  const second = await reviewPhotos.GET(req(`/api/reviews/${splitId}/image?companyId=${companyId}`, null, ownerCookie, 'GET'), context(splitId));
+  assert.equal(second.status, 200);
+  const shared = Buffer.from(await second.arrayBuffer());
+  assert.notDeepEqual(shared, before);
+  const splitResult = await expect(await approve.POST(req(`/api/reviews/${splitId}/approve`,
+    {rows: [{customerId, orgUnitId}, {customerId, orgUnitId}]}), context(splitId)), 201);
+  assert.equal(splitResult.orders.length, 2);
+  assert.notEqual(splitResult.orders[0].id, splitResult.orders[1].id);
+  for (const {id} of splitResult.orders) {
+    const photo = await orderPhotos.GET(req(`/api/orders/${id}/evidence?companyId=${companyId}&image=1`, null, ownerCookie, 'GET'), context(id));
+    assert.equal(photo.status, 200);
+    assert.deepEqual(Buffer.from(await photo.arrayBuffer()), shared);
+  }
+  assert.equal((await one('SELECT count(*)::int AS n FROM capture_images WHERE company_id=$1', [companyId])).n, 2);
+  pass('one statement split into two orders shares the same image and does not reuse an unrelated photo');
   if (process.env.VALIDATION_PLAYWRIGHT_MODULE) {
     const { validateAccessUi } = await import('./validate-employee-assistant-ui.mjs');
     await validateAccessUi({ companyId, departmentId, ownerCookie, pool, fetch: originalFetch });

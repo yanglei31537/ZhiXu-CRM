@@ -526,6 +526,118 @@
       "when": 1794204462979,
       "tag": "0074_scoped_business_fields",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1798156800075,
+      "tag": "0075_order_credit",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798156800076,
+      "tag": "0076_crm_pool",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1798156800077,
+      "tag": "0077_crm_forecast",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1798156800078,
+      "tag": "0078_growth_automation",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1798156800079,
+      "tag": "0079_quotation_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1798156800080,
+      "tag": "0080_service_cases",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1798156800081,
+      "tag": "0081_customer_merges",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1798156800082,
+      "tag": "0082_customer_repeat",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1798156800083,
+      "tag": "0083_growth_scheduler",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1798156800084,
+      "tag": "0084_repeat_migration",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1798156800085,
+      "tag": "0085_decision_watch",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1798156800086,
+      "tag": "0086_order_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1798156800087,
+      "tag": "0087_company_chat",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1798156800088,
+      "tag": "0088_chat_files",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798156800089,
+      "tag": "0089_capture_images",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1798156800090,
+      "tag": "0090_chat_replies",
+      "breakpoints": true
     }
   ]
 }

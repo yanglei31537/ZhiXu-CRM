@@ -6,6 +6,8 @@ mod index;
 mod protocol;
 mod sheet_input;
 mod sheet_ops;
+mod simulator;
+mod decision;
 
 use protocol::{Request, Response, VERSION};
 use std::io::{self, BufRead, Read, Write};
@@ -105,6 +107,24 @@ fn dispatch(input: impl BufRead, mut output: impl Write) -> Result<(), &'static 
             format,
             size.parse().map_err(|_| "invalid_request")?,
         ),
+        [mode] if mode == "simulate" || mode == "project" => {
+            let max_sim: usize = if mode == "project" { 64 * 1024 } else { 24 * 1024 };
+            let mut data = Vec::new();
+            input
+                .take((max_sim + 1) as u64)
+                .read_to_end(&mut data)
+                .map_err(|_| "read_failed")?;
+            if data.len() > max_sim {
+                return Err("input_too_large");
+            }
+            let result = if mode == "project" {
+                decision::execute(&data)?
+            } else {
+                simulator::execute(&data)?
+            };
+            serde_json::to_writer(&mut output, &result).map_err(|_| "write_failed")?;
+            output.flush().map_err(|_| "write_failed")
+        }
         [mode] if mode == "crm-search" => {
             const MAX_SEARCH: usize = 4 * 1024 * 1024;
             let mut data = Vec::new();

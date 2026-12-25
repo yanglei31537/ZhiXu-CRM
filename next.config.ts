@@ -12,7 +12,7 @@ const nextConfig: NextConfig = {
     "/*": ["./work/**", "./native/**"],
   },
   poweredByHeader: false,
-  serverExternalPackages: ["ali-oss", "pg", "imapflow", "postal-mime"],
+  serverExternalPackages: ["ali-oss", "pg", "imapflow", "postal-mime", "yjs"],
   experimental: {
     serverActions: {
       bodySizeLimit: "20mb",

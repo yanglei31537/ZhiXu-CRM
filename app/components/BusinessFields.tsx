@@ -36,10 +36,11 @@ export function useBusinessValues(companyId:number,entityType:string,ids:(string
     retry:()=>retry(n=>n+1)};
 }
 
-export function BusinessFields({companyId,entityType,recordId}:Props) {
+export function BusinessFields({companyId,entityType,recordId,onReadyChange}:Props & {onReadyChange?:(ready:boolean)=>void}) {
   const defs = useCustomFieldDefinitions(companyId,entityType);
   const data = useBusinessValues(companyId,entityType,recordId && defs.fields.length?[recordId]:[]);
   const ready = defs.ready && !data.loading && !data.error;
+  useEffect(() => { onReadyChange?.(ready); }, [ready, onReadyChange]);
   return <div data-business-field-schema={ready?JSON.stringify(defs.fields.map(({fieldKey,dataType})=>({fieldKey,dataType}))):""}>
     <CustomFieldValuesEditor {...defs} loading={defs.loading||data.loading} error={defs.error||data.error}
       onRetry={data.error?data.retry:defs.retry} prefix={prefix} values={recordId?data.values[recordId]:{}}/>

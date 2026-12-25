@@ -8,6 +8,7 @@ import * as math from "../lib/order-correction-math.ts";
 const routeSource = readFileSync(new URL("../app/api/orders/[id]/route.ts", import.meta.url), "utf8");
 function routeHarness(dependencies = {}) {
   const exports = {}, mocks = {
+    "../../../../lib/order-credit": {},
     "../../../../lib/sales-reservation-order-guard": { assertOrderReservationEditable: async () => {} },
     "../../../../db/runtime": {}, "../../../../lib/auth": {}, "../../../../lib/business-date": {},
     "../../../../lib/customer-organization": {}, "../../../../lib/secrets": {}, "../../../../lib/order-migration-provenance": {}, "../../../../lib/order-item-history": {}, "../../../../lib/order-correction-math": math, ...dependencies,

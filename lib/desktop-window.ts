@@ -1,4 +1,4 @@
-import { buildDesktopWindowUrl, desktopWindowName, validateDesktopWindowTarget, hasDesktopWindowFlag, readDesktopWindowContext, readDesktopWindowTarget, type DesktopWindowRequest } from './desktop-window-protocol.mjs';
+import { buildDesktopWindowUrl, CHAT_WINDOW_SIZE, desktopWindowName, validateDesktopWindowTarget, hasDesktopWindowFlag, readDesktopWindowContext, readDesktopWindowTarget, type DesktopWindowRequest } from './desktop-window-protocol.mjs';
 export { hasDesktopWindowFlag, readDesktopWindowContext, readDesktopWindowTarget, validateDesktopWindowTarget } from './desktop-window-protocol.mjs';
 export type { DesktopWindowTarget, DesktopWindowScope, DesktopWindowRequest } from './desktop-window-protocol.mjs';
 
@@ -80,15 +80,19 @@ export async function openDesktopBusinessWindow(request: DesktopWindowRequest): 
     if (window.zhixuDesktop?.isDesktop) return await window.zhixuDesktop.openBusinessWindow(request);
     const url = buildDesktopWindowUrl(window.location.origin + window.location.pathname, request);
     const assistant = request.target.module === 'assistant';
-    const width = Math.min(assistant ? 580 : 1280, Math.max(320, window.screen.availWidth - 32));
-    const height = Math.min(assistant ? 850 : 900, Math.max(320, window.screen.availHeight - 64));
+    const chat = request.target.module === 'chat';
+    const width = Math.min(chat ? CHAT_WINDOW_SIZE.width : assistant ? 580 : 1280, Math.max(320, window.screen.availWidth - 32));
+    const height = Math.min(chat ? CHAT_WINDOW_SIZE.height : assistant ? 850 : 900, Math.max(320, window.screen.availHeight - 64));
     // An empty URL reuses a named window without reloading its live form.
     const child = window.open('', desktopWindowName(request, request.target.module, request.target.id), `popup=yes,width=${width},height=${height},resizable=yes,scrollbars=yes`);
-    if (!child) return { opened: false, reason: '浏览器拦截了独立窗口。可以重试，或在当前页面打开；桌面程序不需要浏览器弹窗许可。' };
+    if (!child || child.closed) return { opened: false, reason: '浏览器拦截了独立窗口。可以重试，或在当前页面打开；桌面程序不需要浏览器弹窗许可。' };
     if (child.location.href === 'about:blank') child.location.replace(url);
     else {
       const scope = readDesktopWindowContext(child.location.search);
       if (assistant && child.location.hash !== '#/assistant') return { opened: false, reason: '已有窗口已离开助手，请重新打开。' };
+      if (chat && (child.location.pathname !== window.location.pathname || readDesktopWindowTarget(child.location.search, child.location.hash)?.module !== 'chat')) {
+        return { opened: false, reason: '已有窗口已离开内部聊天，请重新打开。' };
+      }
       if (child.location.origin !== window.location.origin || scope?.companyId !== request.companyId || scope.userId !== request.userId) return { opened: false, reason: '已有窗口不属于当前账号或公司，请关闭该窗口后重试。' };
       if (request.target.module === 'custom-modules') {
         const current = readDesktopWindowTarget(child.location.search, child.location.hash);

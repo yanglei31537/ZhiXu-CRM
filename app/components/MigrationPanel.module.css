@@ -1,0 +1,67 @@
+.root {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  color: #262b27;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  --edge: var(--growth-edge, #dedfdc);
+  --accent: var(--growth-accent, #b03b23);
+}
+.root * { box-sizing: border-box; min-width: 0; }
+.root .block, .root .sheet {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 12px;
+  margin: 0;
+  border: 1px solid var(--edge);
+  padding: 14px;
+  background: #fff;
+}
+.root .sheet { background: #fbfbfa; display: block; padding: 10px 12px; }
+.root .sheet[open] > * + * { margin-top: 10px; }
+.root summary { cursor: pointer; color: #444d46; }
+.root strong { font-weight: 650; }
+.root p { margin: 8px 0 0; }
+.root label { display: grid; gap: 5px; font-size: 13px; color: #465048; }
+.root label.pending { color: var(--accent); }
+.root label.check { display: flex; align-items: flex-start; gap: 8px; }
+.root input[type="checkbox"] { flex: none; margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--accent); }
+.root .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.root > .row > button:last-child { margin-left: auto; }
+.root .row > input { flex: 1 1 220px; }
+.root .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 12px; }
+.root input:not([type="checkbox"]), .root select, .root button {
+  font: inherit;
+  font-size: 14px;
+  border: 1px solid #cdd3cf;
+  border-radius: 0;
+  color: inherit;
+  background: white;
+  min-height: 34px;
+  padding: 5px 10px;
+  max-width: 100%;
+}
+.root input:not([type="checkbox"]), .root select { width: 100%; }
+.root button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+.root button.primary { border-color: var(--accent); background: var(--accent); color: white; }
+.root button.link { border: 0; padding: 2px 6px; color: var(--accent); background: transparent; }
+.root button:not(:disabled):hover { border-color: var(--accent); color: var(--accent); background: #fff4ee; }
+.root :disabled:not(fieldset) { opacity: .58; cursor: default; }
+.root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.root .note { color: #59665e; font-size: 13px; }
+.root .alert { background: #fff3eb; padding: 10px; color: #93381f; border-left: 3px solid var(--accent); }
+.root progress { width: 100%; height: 10px; accent-color: #326955; }
+.root .scroll { max-width: 100%; overflow: auto; max-height: 380px; border: 1px solid var(--edge); }
+.root table { width: 100%; border-collapse: collapse; min-width: 565px; font-size: 14px; line-height: 1.5; }
+.root th, .root td { font-size: 14px; padding: 8px 10px; text-align: left; white-space: normal; border-bottom: 1px solid var(--edge); }
+.root th { color: #535d54; font-weight: 550; background: #f6f7f5; position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+.root td:last-child { min-width: 84px; }
+.root tr:last-child td { border-bottom: 0; }
+@container (max-width: 510px) {
+  .root .block { padding: 10px; }
+  .root .grid { grid-template-columns: minmax(0, 1fr); }
+  .root .row > input { flex-basis: 100%; }
+}

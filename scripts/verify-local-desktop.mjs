@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { fork, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { startLocalRuntime, cleanEnvironment } from '../desktop/local-runtime.mjs';
+import { pathToFileURL } from 'node:url';
 
 const [resourceArgument, dataArgument] = process.argv.slice(2);
 if (!resourceArgument || !dataArgument) throw new Error('Usage: verify-local-desktop.mjs <resources> <new directory under work or ZHIXU_VALIDATION_ROOT>');
@@ -21,15 +21,38 @@ await mkdir(sandbox, { recursive: true });
 if (path.relative(sandbox, await realpath(sandbox))) throw new Error('Validation root must not be linked');
 // Exclusive creation: refuse existing test runs, live databases and junctions.
 await mkdir(dataRoot, { mode: 0o700 });
+// Exercise the shipped worker and runtime, even if the checkout has since changed.
+const workerPath = path.join(resourcesRoot, 'local-runtime', 'local-worker.mjs');
+const { startLocalRuntime, cleanEnvironment } = await import(pathToFileURL(path.join(resourcesRoot, 'local-runtime', 'local-runtime.mjs')).href);
 const results = [], passed = name => { results.push(name); console.log(`PASS ${name}`); };
+// Exercise native and external packages using the shipped Node, outside the checkout.
+const smoke = spawnSync(path.join(resourcesRoot, 'runtime/node/node.exe'), ['-e', `
+  const assert = require('node:assert/strict');
+  const sharp = require('sharp'), Y = require('yjs');
+  const a = new Y.Doc(), b = new Y.Doc();
+  a.getText('note').insert(0, '订单');
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a));
+  b.getText('note').insert(2, '备注');
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b));
+  assert.equal(a.getText('note').toString(), '订单备注');
+  sharp({create:{width:8,height:6,channels:3,background:'#ee4422'}}).png().toBuffer()
+    .then(buf => sharp(buf).resize(4).jpeg().toBuffer({resolveWithObject:true}))
+    .then(({info}) => assert.deepEqual([info.width, info.height, info.format], [4, 3, 'jpeg']))
+    .catch(error => { console.error(error.message); process.exitCode = 1; });
+`], { cwd: path.join(resourcesRoot, 'webapp'), env: cleanEnvironment({}), windowsHide: true, encoding: 'utf8' });
+assert.equal(smoke.status, 0, smoke.stderr || 'Bundled runtime dependency check failed');
+passed('bundled image processing and two-way document updates work');
 let runtime, cookie = '';
 async function request(route, payload, { origin, expected = 200 } = {}) {
   const response = await fetch(`${runtime.serverUrl}${route}`, { method: payload ? 'POST' : 'GET',
-    headers: { Origin: origin || runtime.serverUrl, Cookie: cookie, 'Content-Type': 'application/json' }, body: payload ? JSON.stringify(payload) : undefined });
+    headers: { Origin: origin || runtime.serverUrl, Cookie: cookie, 'Content-Type': 'application/json',
+      ...(route.startsWith('/api/company-chat') ? { 'X-Zhixu-Account': String(chatAccount) } : {}) },
+    body: payload ? JSON.stringify(payload) : undefined });
   assert.equal(response.status, expected, `${route}: unexpected status ${response.status}`);
   if (response.headers.get('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
   return { response, body: await response.json() };
 }
+let chatAccount;
 try {
   runtime = await startLocalRuntime({ resourcesRoot, dataRoot, onProgress: text => console.log(text) });
   passed('fresh production runtime starts from bundled offline dependencies');
@@ -38,7 +61,8 @@ try {
   const { Pool } = createRequire(path.join(resourcesRoot, 'webapp/package.json'))('pg');
   const pool = new Pool({ host: '127.0.0.1', port: runtime.databasePort, user: 'zhixu_local', password: config.databasePassword, database: 'zhixu_local' });
   try {
-    for (const table of ['companies', 'customers', 'orders', 'service_configs', 'email_service_configs']) {
+    for (const table of ['companies', 'customers', 'orders', 'service_configs', 'email_service_configs',
+      'company_chat_messages', 'company_chat_files', 'order_evidence']) {
       assert.equal(Number((await pool.query(`SELECT COUNT(*) FROM ${table}`)).rows[0].count), 0, `${table} must be empty`);
     }
     assert.equal(Number((await pool.query('SELECT COUNT(*) FROM users')).rows[0].count), 1);
@@ -55,7 +79,7 @@ try {
   assert.match(login.response.headers.get('set-cookie'), /HttpOnly/);
   assert.doesNotMatch(login.response.headers.get('set-cookie'), /; Secure/i);
   passed('random first-login password works in loopback production mode');
-  const newPassword = 'Aa!4-' + randomBytes(24).toString('hex');
+  const newPassword = 'Aa!4-' + randomBytes(24).toString('hex').match(/../g).join('-');
   const change = await request('/api/auth/change-password', { currentPassword: password, newPassword });
   assert.equal(change.body.user.mustChangePassword, false);
   passed('first-login password change works');
@@ -65,6 +89,22 @@ try {
   assert.ok(customer.body.customer.id);
   await request(`/api/bootstrap?companyId=${companyId}`);
   passed('company creation, current workbench bootstrap and saving a customer work');
+  const temp = 'Ab!5-' + randomBytes(20).toString('hex').match(/../g).join('-');
+  const staff = await request('/api/members', { companyId, mode: 'create', role: 'finance', username: 'localcheck',
+    displayName: '安装验证核对员', temporaryPassword: temp }, { expected: 201 });
+  const peerId = staff.body.member.userId;
+  const adminId = login.body.user.id;
+  chatAccount = adminId;
+  const chat = '/api/company-chat';
+  const first = await request(chat, { companyId, peerId, clientId: 'verify-first', text: '请核对单据' });
+  cookie = '';
+  const staffLogin = await request('/api/auth/login', { username: 'localcheck', password: temp });
+  assert.equal(staffLogin.body.user.id, peerId);
+  await request('/api/auth/change-password', { currentPassword: temp,
+    newPassword: 'Bc!6-' + randomBytes(20).toString('hex').match(/../g).join('-') });
+  chatAccount = peerId;
+  await request(chat, { companyId, peerId: adminId, clientId: 'verify-reply', text: '已核对', replyToId: first.body.message.id });
+  passed('two local accounts can exchange a message and quoted reply');
   const oldUrl = runtime.serverUrl;
   await runtime.dispose(); runtime = null;
   assert.equal(await fetch(`${oldUrl}/api/ready`, { signal: AbortSignal.timeout(1000) }).then(() => true, () => false), false);
@@ -74,6 +114,12 @@ try {
   runtime = await startLocalRuntime({ resourcesRoot, dataRoot }); cookie = '';
   await request('/api/auth/login', { username, password: newPassword });
   const customers = await request(`/api/customers?companyId=${companyId}`);
+  chatAccount = adminId;
+  const history = (await request(`${chat}?companyId=${companyId}&peerId=${peerId}`)).body.messages;
+  assert.deepEqual(history.map(row => row.text), ['请核对单据', '已核对']);
+  assert.equal(history[1].reply.id, first.body.message.id);
+  assert.equal(history[1].reply.text, history[0].text);
+  passed('chat history and quotation survive restart');
   assert.equal(customers.body.customers.length, 1);
   assert.equal(customers.body.customers[0].id, customer.body.customer.id);
   assert.equal(runtime.firstStart, false);
@@ -82,7 +128,6 @@ try {
   assert.equal(backups.filter(file => file.endsWith('.config.json')).length, 1);
   passed('reopening preserves password and data; upgrading makes a database and key backup');
   await runtime.dispose(); runtime = null;
-  const workerPath = path.resolve('desktop/local-worker.mjs');
   const worker = fork(workerPath, [], { execPath: path.join(resourcesRoot, 'runtime/node/node.exe'),
     env: cleanEnvironment({}), windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
   const ready = new Promise((resolve, reject) => {

@@ -1,11 +1,24 @@
 import { updateCustomerFields } from "../../../../lib/customer-custom-values";
 import { jsonRecordForResponse } from "../../../../lib/enterprise-api-security";
 import { ensureDatabase, jsonError } from "../../../../db/runtime";
-import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../lib/auth";
+import { AuthError, requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../lib/auth";
+import type { PostgresDatabase } from "../../../../db/postgres-compat";
 import { bankAccountForResponse, decryptStoredBankAccount, encryptSecret } from "../../../../lib/secrets";
 import { CUSTOMER_TAX_NUMBER_PATTERN, customerStatusForTaxNumber, normalizeCustomerTaxNumber } from "../../../../lib/customer-tax-number";
 
 type RouteContext = { params: Promise<{ id: string }> };
+
+// Call only after locking the customer row. A merge cannot race a correction,
+// regular restore, or archival of the master while this lock is held.
+async function checkMerge(tx: PostgresDatabase, company: number, id: number, archive = false) {
+  const link = await tx.prepare(`SELECT m.source_id,d.name FROM customer_merges m
+    JOIN customers d ON d.company_id=m.company_id AND d.id=m.master_id
+    WHERE m.company_id=? AND m.undone_at IS NULL AND (m.source_id=? OR m.master_id=?) LIMIT 1`)
+    .bind(company, id, id).first<{ source_id: number; name: string }>();
+  if (!link) return;
+  if (link.source_id === id) throw new AuthError(`该档案已归入“${link.name}”，如需恢复请先撤销客户归并。`, 409, "merge_source_locked");
+  if (archive) throw new AuthError("该客户仍有关联来源档案，请先撤销客户归并。", 409, "merge_master_locked");
+}
 
 export async function GET(request: Request, context: RouteContext) {
   try {
@@ -15,10 +28,13 @@ export async function GET(request: Request, context: RouteContext) {
     const db = await ensureDatabase();
     const customer = await db.prepare(`SELECT c.*,g.code AS group_code,g.name AS group_name,g.status AS group_status,g.revision AS group_revision,
       p.invoice_address,p.invoice_phone,p.bank_name,p.bank_account_encrypted,p.version,p.approved_at,
+      d.id AS merged_into_id,d.name AS merged_into_name,
       COUNT(o.id) AS order_count,COALESCE(SUM(o.amount_including_tax),0) AS total_amount
       FROM customers c JOIN customer_groups g ON g.id=c.customer_group_id AND g.company_id=c.company_id
       LEFT JOIN customer_tax_profiles p ON p.customer_id=c.id LEFT JOIN orders o ON o.customer_id=c.id AND o.company_id=c.company_id AND o.status!='cancelled'
-      WHERE c.id=? GROUP BY c.id,g.id`).bind(id).first<Record<string, unknown>>();
+      LEFT JOIN customer_merges m ON m.source_id=c.id AND m.company_id=c.company_id AND m.undone_at IS NULL
+      LEFT JOIN customers d ON d.id=m.master_id AND d.company_id=m.company_id
+      WHERE c.id=? GROUP BY c.id,g.id,d.id`).bind(id).first<Record<string, unknown>>();
     if (!customer) return Response.json({ error: "客户不存在" }, { status: 404 });
     const auth = await requireCompanyPermission(request, Number(customer.company_id), "customers.read");
     const bankAccount = await bankAccountForResponse(String(customer.bank_account_encrypted ?? ""), canRevealCustomerBankAccount(auth.permissions));
@@ -35,7 +51,7 @@ export async function GET(request: Request, context: RouteContext) {
     const auditRows = auditResult.results.slice(0, 50);
     const audit = await Promise.all(auditRows.map(safeCustomerAudit));
     const canReadOrders = auth.permissions.includes("orders.read");
-    return Response.json({ customer: { customValues: await jsonRecordForResponse(customer.custom_values), id:Number(customer.id), groupId:Number(customer.customer_group_id), groupCode:String(customer.group_code), groupName:String(customer.group_name), groupStatus:String(customer.group_status), groupRevision:Number(customer.group_revision), isPrimary:Number(customer.is_primary) === 1, code:String(customer.code), name:String(customer.name), taxNumber:String(customer.tax_number ?? ""), contactName:String(customer.contact_name ?? ""), contactPhone:String(customer.contact_phone ?? ""), status:String(customer.status), invoiceAddress:String(customer.invoice_address ?? ""), invoicePhone:String(customer.invoice_phone ?? ""), bankName:String(customer.bank_name ?? ""), bankAccount, version:Number(customer.version ?? 1), approvedAt:String(customer.approved_at ?? ""), canReadOrders, orderCount:canReadOrders ? Number(customer.order_count) : null, totalAmount:canReadOrders ? Number(customer.total_amount) : null }, audit, auditHasMore, auditNextCursor: auditHasMore && auditRows.length ? Number(auditRows[auditRows.length - 1].id) : null }, { headers: { "Cache-Control": "private, no-store" } });
+    return Response.json({ customer: { mergedIntoId:customer.merged_into_id ?? null, mergedIntoName:customer.merged_into_name ?? null, customValues: await jsonRecordForResponse(customer.custom_values), id:Number(customer.id), groupId:Number(customer.customer_group_id), groupCode:String(customer.group_code), groupName:String(customer.group_name), groupStatus:String(customer.group_status), groupRevision:Number(customer.group_revision), isPrimary:Number(customer.is_primary) === 1, code:String(customer.code), name:String(customer.name), taxNumber:String(customer.tax_number ?? ""), contactName:String(customer.contact_name ?? ""), contactPhone:String(customer.contact_phone ?? ""), status:String(customer.status), invoiceAddress:String(customer.invoice_address ?? ""), invoicePhone:String(customer.invoice_phone ?? ""), bankName:String(customer.bank_name ?? ""), bankAccount, version:Number(customer.version ?? 1), approvedAt:String(customer.approved_at ?? ""), canReadOrders, orderCount:canReadOrders ? Number(customer.order_count) : null, totalAmount:canReadOrders ? Number(customer.total_amount) : null }, audit, auditHasMore, auditNextCursor: auditHasMore && auditRows.length ? Number(auditRows[auditRows.length - 1].id) : null }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) { return jsonError(error); }
 }
 
@@ -105,6 +121,7 @@ export async function PUT(request: Request, context: RouteContext) {
       const lockedCustomer = await transaction.prepare("SELECT status,is_primary,customer_group_id,name,custom_values FROM customers WHERE id=? AND company_id=? FOR UPDATE")
         .bind(id, companyId).first<{ status: string; is_primary: number; customer_group_id: number; name: string; custom_values: unknown }>();
       if (!lockedCustomer) return { kind: "missing" as const };
+      await checkMerge(transaction, companyId, id);
       const customValues = await updateCustomerFields(transaction, companyId, "customer", lockedCustomer.custom_values, payload.customValues, changedFields);
       const correctingArchived = lockedCustomer.status === "archived";
       const resolvedNeedsUpdate = lockedCustomer.status === "needs_update" && resolvedStatus === "active";
@@ -177,6 +194,7 @@ export async function DELETE(request: Request, context: RouteContext) {
       const customer = await transaction.prepare("SELECT id,status FROM customers WHERE id=? AND company_id=? FOR UPDATE")
         .bind(id, companyId).first<{ id: number; status: string }>();
       if (!customer || customer.status === "archived") return { kind: "missing" as const };
+      await checkMerge(transaction, companyId, id, true);
       const activeOrders = await transaction.prepare(`SELECT COUNT(*) AS count FROM orders WHERE company_id=? AND customer_id=?
         AND (status NOT IN ('completed','cancelled') OR (status='completed' AND invoice_status!='issued'))`)
         .bind(companyId, id).first<{ count: number }>();
@@ -231,6 +249,7 @@ export async function PATCH(request: Request, context: RouteContext) {
         FROM customers c JOIN customer_groups g ON g.id=c.customer_group_id AND g.company_id=c.company_id
         WHERE c.id=? AND c.company_id=? FOR UPDATE OF c,g`).bind(id, companyId).first<{ group_status: string; has_active_primary: boolean }>();
       if (!scope || scope.group_status === "archived") return { kind: "inactive_group" as const };
+      await checkMerge(transaction, companyId, id);
       const profile = await transaction.prepare("UPDATE customer_tax_profiles SET version=version+1 WHERE customer_id=? AND version=? RETURNING version")
         .bind(id, expectedVersion).first<{ version: number }>();
       if (!profile) return { kind: "conflict" as const };

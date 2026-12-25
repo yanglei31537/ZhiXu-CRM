@@ -383,6 +383,8 @@ export async function authPayload(user: AuthUser) {
     user: userPayload,
     companies,
     roles,
+    ...(user.globalRole === "platform_admin" && !companies.length && isLocalDesktopRuntime()
+      && process.env.ZHIXU_LOCAL_TRIAL === "1" ? { trialAvailable: true } : {}),
   };
 }
 

@@ -25,6 +25,18 @@ if (await exists(path.join(root, engine))) {
 } else {
   await rm(path.join(standalone, engine), { force: true });
 }
+// File tracing can miss optional native DLLs and lazy collaborative document
+// imports. Keep the runtime packages and their notices together in the bundle.
+const runtimePackages = ["yjs", "lib0", "isomorphic.js"];
+if (process.platform === "win32" && process.arch === "x64") {
+  runtimePackages.push("sharp", "@img/sharp-win32-x64");
+}
+for (const name of runtimePackages) {
+  const relative = path.join("node_modules", name);
+  await cp(path.join(root, relative), path.join(standalone, relative), {
+    recursive: true, force: true, dereference: true,
+  });
+}
 await removeEnvironmentFiles(standalone);
 
 async function exists(target) {

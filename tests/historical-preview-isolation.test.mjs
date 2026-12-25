@@ -15,6 +15,9 @@ const fixture = async () => {
   await fs.writeFile(path.join(root, "next.config.ts"), "const nextConfig = {}; export default nextConfig;");
   await fs.writeFile(path.join(root, "tsconfig.json"), JSON.stringify({ include: ["next-env.d.ts", "**/*.ts", ".next/types/**/*.ts", ".next-validation/dev/types/**/*.ts"] }));
   for (const file of ["package.json", "package-lock.json"]) await fs.writeFile(path.join(root, file), "{}");
+  await fs.mkdir(path.join(root, "scripts"), { recursive: true });
+  await fs.writeFile(path.join(root, "scripts/postcss-zhixu-screen.cjs"), "module.exports = {};");
+  await fs.writeFile(path.join(root, "scripts/local-only.cjs"), "private");
   await fs.writeFile(path.join(root, "postcss.config.mjs"), "export default {};");
   await fs.writeFile(path.join(root, "next-env.d.ts"), "original development generated types");
   await fs.writeFile(path.join(root, ".env.local"), "DO_NOT_COPY=secret");
@@ -37,6 +40,7 @@ test("preview copies only source/config whitelist, owns its generated files, and
   const root = await fixture();
   try {
     const snapshot = await createPreviewSnapshot(root, randomUUID().replaceAll("-", ""));
+    assert.deepEqual(await fs.readdir(path.join(snapshot.snapshotRoot, "scripts")), ["postcss-zhixu-screen.cjs"]);
     assert.equal(await fs.readFile(path.join(snapshot.snapshotRoot, "app", "sentinel.txt"), "utf8"), "app");
     for (const excluded of [".env.local", "lib/.env.private", "next-env.d.ts", ".next", "storage"]) await assert.rejects(fs.access(path.join(snapshot.snapshotRoot, excluded)), { code: "ENOENT" });
     assert.equal((await fs.lstat(path.join(snapshot.snapshotRoot, "node_modules"))).isSymbolicLink(), true);

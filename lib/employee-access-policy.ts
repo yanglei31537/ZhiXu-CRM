@@ -13,6 +13,17 @@ export function parseEmployeeAccessPolicy(value: unknown, allowed: readonly stri
   return { template: "custom", customRoleId: Number(row.customRoleId), permissions };
 }
 
+// These are editable starting points, never implicit grants. Saving still goes
+// through the company's department/role editor and assigning a role is separate.
+const salesEntry = [
+  "company.read", "crm.read", "quotations.read", "customers.read", "products.read",
+  "orders.read", "orders.write", "custom_fields.read", "inventory.read", "intake.create",
+];
+export const SALES_ROLE_STARTERS: readonly { key: string; label: string; permissions: readonly string[] }[] = [
+  { key: "starter-sales", label: "销售开单 · 档案只读", permissions: salesEntry },
+  { key: "starter-follow", label: "客户跟进 · 可维护客户", permissions: [...salesEntry, "customers.write"] },
+];
+
 export const PERMISSION_GROUP_LABELS: Record<string, string> = {
   email: "客户邮件", company: "公司入口", members: "成员", crm: "客户关系", quotations: "报价", customers: "客户档案", orders: "销售订单", payments: "收付款", finance: "财务", warehouse: "仓库作业", products: "商品", suppliers: "供应商", departments: "部门", employees: "员工档案", inventory: "库存", migrations: "数据迁移", custom_fields: "自定义字段", records: "历史更正", intake: "智能采集", reviews: "单据审核", invoices: "开票", reports: "报表", settings: "系统设置", services: "外部服务", audit: "操作审计", maintenance: "运维",
 };

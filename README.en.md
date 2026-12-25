@@ -1,10 +1,34 @@
-# ZhiXu CRM · 1.2.0
+# ZhiXu CRM · 2.2.0
 
 [简体中文](README.md) · **English**　|　[Company server](docs/install.en.md) · [Local trial](docs/quickstart.en.md) · [Linux or cloud](docs/cloud-deployment.en.md) · [License](LICENSE)
 
 ZhiXu CRM (智序 CRM) helps small teams track customers, quotes, orders, inventory and payments. **Install it once on a company server.** Sales, warehouse and finance staff can all open the same HTTPS address in a browser. Each person signs in with their own account and sees only the records their role allows.
 
 The interface is currently in Simplified Chinese. The English guides include the Chinese button labels so you can follow along on screen.
+
+## Version 2.2 · Review orders with your team
+
+Attach up to four photos to a sales order. A reviewer can compare the order with the customer's request, then move the chat window beside the order and quote a specific message when asking a colleague for clarification. Paper orders submitted for review through image capture or the AI assistant keep the corresponding image for comparison.
+
+Open **内部聊天** (Team chat) to send a file or start a shared text document. Both participants can edit UTF-8 TXT, Markdown, CSV and TSV files up to 256 KiB. Other files are available for download. Messages and replies remain available after a restart.
+
+[Download the 2.2.0 source](https://github.com/yanglei31537/ZhiXu-CRM/archive/refs/tags/v2.2.0.zip) · [Windows server setup](docs/install.en.md) · [Linux deployment](docs/cloud-deployment.en.md)
+
+Before upgrading, back up the database, attachments and recovery configuration. Verify the upgrade and restore on a separate copy.
+
+## Version 2.1 · From inquiry to payment
+
+**What if a customer wants 50% more stock and pays a month later?** Open [接单推演](docs/growth/decision.en.md) from a quotation. Compare two sets of terms with declining the order. Check estimated gross profit, available stock, incoming purchases and daily cash needs over 90 days. You can save a private scenario or ask the service to review it and create a task for you. No orders, reservations or payments are posted.
+
+Open **销售 → 经营中心** (Sales → Operations). Start with the [guided example and eleven tools](docs/growth/README.md) in Chinese.
+
+- Claim new inquiries, review unassigned email, schedule follow-ups and track opportunities by owner and month.
+- Check available stock, inbound purchases and credit before converting a quote. Compare quote versions and record a customer response. Staff confirm the order and can reserve stock in the same transaction.
+- Review repeat purchases, link returns and refunds to service cases, and consolidate duplicate customer files without losing original references.
+- Test the effect of late payments, changes in material cost or a new order without posting transactions.
+- Save a mapping per source and export version. Split large CSV files on the client, validate each package, approve it and reconcile the committed rows.
+
+An administrator can copy either of two sales permission sets into a custom role. Neither grants product editing. The tools work without a cloud model. The optional desktop preview starts with separate local data. Only the preview lets its administrator create the fictional sample company in an empty database. Check `package.json` for the version in your copy of the source.
 
 ## Choose a starting point
 
@@ -15,7 +39,7 @@ The interface is currently in Simplified Chinese. The English guides include the
 | Use an existing Linux server or cloud VM | [Deploy the container](docs/cloud-deployment.en.md) with private PostgreSQL, persistent storage and an HTTPS proxy. |
 | Join an existing company | [Sign in as an employee](docs/install.en.md#employee). A desktop client is optional. |
 
-[Download current source](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) · [Official repository](https://github.com/yanglei131537-debug/ZhiXu-CRM)
+[Download current source](https://github.com/yanglei31537/ZhiXu-CRM/archive/refs/heads/main.zip) · [Official repository](https://github.com/yanglei31537/ZhiXu-CRM)
 
 The source archive includes the server, web interface, desktop entry points and build scripts. Windows installers must be built separately. The archive contains no preconfigured company database, customer files, passwords or service keys.
 

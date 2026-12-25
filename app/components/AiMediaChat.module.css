@@ -1,7 +1,8 @@
 .modes {
   display: flex;
   flex: none;
-  gap: 20px;
+  flex-wrap: wrap;
+  gap: 0 16px;
   padding: 0 18px;
   background: #fff;
   border-bottom: 1px solid #e4e5e2;
@@ -19,6 +20,10 @@
 @container (max-height: 580px) {
   .modes { padding-inline: 12px; gap: 12px; }
   .modes button { padding-block: 5px; font-size: 13px; }
+}
+@container (max-width: 440px) {
+  .modes { padding-inline: 8px; gap: 0 8px; }
+  .modes button { font-size: 12px; padding: 7px 1px; }
 }
 .modes button[aria-pressed=true] { color: #bc4026; border-color: #df4d32; font-weight: 600; }
 .business:not([hidden]), .workspace:not([hidden]) {
@@ -202,6 +207,8 @@
 .files li > svg { color: var(--accent); }
 .files li small { color: var(--muted); white-space: nowrap; font-size: 11px; }
 .files button { min-height: 28px; width: 28px; padding: 0; }
+.files .paperRow { grid-column: 1 / -1; }
+.files .toReview { width: auto; padding: 0 7px; color: var(--accent); border-color: #e2c3b9; background: #fff; }
 .drop {
   position: absolute;
   z-index: 2;

@@ -33,11 +33,12 @@ export default function InboxSettings({companyId}:{companyId:number}){
     try {
       const send=action==="configure"?{companyId,action,revision:config?.revision,host:form?.get("host"),username:form?.get("username"),password:form?.get("password"),summaryEnabled:form?.has("summary")}
         :action==="disable"?{companyId,action,revision:config?.revision}:{companyId,action};
-      if(action!=="reload")await request(url,controller.signal,send);
+      const result=action!=="reload"?await request<{queued?:number}>(url,controller.signal,send):null;
       const next=await request<Config>(url,controller.signal);
       if(!controller.signal.aborted){
         setConfig(next);edit(false);
-        notify(action==="configure"?"连接测试通过，已启用后续来信同步。":action==="disable"?"同步已停止，收件授权码已清除。":action==="sync"?"本轮检查已完成。":"");
+        notify(action==="configure"?"连接测试通过，已启用后续来信同步。":action==="disable"?"同步已停止，收件授权码已清除。":action==="sync"?
+          (result?.queued?`新增 ${result.queued} 封待认领来信，请到线索池核对。`:"本轮检查已完成。"):"");
       }
     } catch(e){if(!controller.signal.aborted)fail(e instanceof Error?e.message:"收件操作失败");}
     finally{if(running.current===controller){running.current=null;if(!controller.signal.aborted)wait(false);}}
@@ -50,7 +51,7 @@ export default function InboxSettings({companyId}:{companyId:number}){
       <span>{config.summaryEnabled?"已开 AI 摘要":"仅在本机归档"}</span>
       <span>最近检查 {config.lastSyncAt?new Date(config.lastSyncAt).toLocaleString("zh-CN"):"尚未检查"}</span>
       <span>最近一次归档 {config.received} 封，跳过 {config.skipped} 封</span></div>}
-    <p>智序服务运行时每分钟检查一次。首次启用仅收取之后的新信。只有发件地址唯一匹配有效联系人的邮件，才会进入客户跟进。陌生地址、多人共用地址、超大邮件及附件请到原邮箱查看。</p>
+    <p>启用后每分钟检查一次，只收新信。唯一匹配有效联系人的来信自动进入客户跟进。其他普通来信的发件地址、主题和限长纯文本保存在本机，供公司所有者或管理员到线索池认领，不生成 AI 摘要。超大邮件与附件请到原邮箱查看。</p>
     {editing && config ? <form className={styles.form} onSubmit={event=>void submit("configure",event)}>
       <label>IMAP 收件服务器<input name="host" maxLength={253} required defaultValue={config.host} autoComplete="off" placeholder="邮件服务商提供的域名"/></label>
       <label>共享邮箱账号<input name="username" maxLength={254} required defaultValue={config.username} autoComplete="off" placeholder="通常是完整邮箱地址"/></label>

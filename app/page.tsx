@@ -1,5 +1,5 @@
 "use client";
-// 智序 CRM 官方免费源码 https://github.com/yanglei131537-debug/ZhiXu-CRM ｜仅限免费自用，原版和改版均禁止销售或变相收费。若你曾付费购买，请保留凭证，核对该仓库的 LICENSE 与举报说明。
+// 智序 CRM 官方免费源码 https://github.com/yanglei31537/ZhiXu-CRM ｜仅限免费自用，原版和改版均禁止销售或变相收费。若你曾付费购买，请保留凭证，核对该仓库的 LICENSE 与举报说明。
 
 import { AccountAvatar, AvatarEditor } from "./components/AccountAvatar";
 import {
@@ -73,6 +73,8 @@ import type { FieldReport } from "../lib/report-sales-fields";
 import SalesPresetPicker from "./components/SalesPresetPicker";
 import type { SalesPreset } from "../lib/sales-field-rules";
 import OrderFieldDetail from "./components/OrderFieldDetail";
+import { OrderEvidence, ReviewSourceImage } from "./components/OrderEvidence";
+import { CompanyChat } from "./components/CompanyChat";
 import AuditCalendarExport from "./components/AuditCalendarExport";
 import SalesOrderCreateModal from "./components/SalesOrderCreateModal";
 import OrderOpeningPanel from "./components/OrderOpeningPanel";
@@ -88,6 +90,10 @@ import WarehouseLocationsPage from "./components/WarehouseLocationsPage";
 import InboxSettings from "./components/InboxSettings";
 import GlobalPendingOperationRecovery from "./components/GlobalPendingOperationRecovery";
 import AiAssistant from "./components/AiAssistant";
+import GrowthCenter from "./components/GrowthCenter";
+import GrowthPulse from "./components/GrowthPulse";
+import { canUseTool, growthLink, originalLink } from "../lib/growth-navigation";
+import type { GrowthProps, GrowthTarget, GrowthTool } from "../lib/growth-types";
 import { AiServiceRoutingPanel, ServiceJsonImport } from "./components/AiServiceSettings";
 import type { AiRouting } from "../lib/ai-service-routing";
 import type { AiConfigDraft } from "../lib/service-config-input";
@@ -126,7 +132,7 @@ import {
   ProductsPage,
 } from "./components/EnterpriseModulePages";
 
-type Section = FinanceWorkspaceSection | "dashboard" | "intake" | "review" | "customers" | "crm" | "quotations" | "products" | "suppliers" | "purchasing" | "purchase-receipts" | "sales-fulfillment" | "sales-reservations" | "returns" | "settlements" | "organization" | "hr-departments" | "hr-employees" | "hr-permissions" | "orders" | "inventory" | "warehouse-locations" | "inventory-transfers" | "inventory-documents" | "inventory-opening" | "inventory-stocktakes" | "production" | "tax" | "migrations" | "custom-modules" | "reports" | "maintenance" | "audit" | "system" | "account";
+type Section = FinanceWorkspaceSection | "growth" | "dashboard" | "intake" | "review" | "customers" | "crm" | "quotations" | "products" | "suppliers" | "purchasing" | "purchase-receipts" | "sales-fulfillment" | "sales-reservations" | "returns" | "settlements" | "organization" | "hr-departments" | "hr-employees" | "hr-permissions" | "orders" | "inventory" | "warehouse-locations" | "inventory-transfers" | "inventory-documents" | "inventory-opening" | "inventory-stocktakes" | "production" | "tax" | "migrations" | "custom-modules" | "reports" | "maintenance" | "audit" | "system" | "account";
 type IconType = typeof LayoutDashboard;
 type Company = { id: number; name: string; shortName: string; taxNumber: string; invoiceAddress: string; bankName: string; bankAddress: string; bankAccount: string; bankRoutingNumber: string; phone: string; status: string; revision: number };
 type Permission =
@@ -154,7 +160,7 @@ type Permission =
 type AuthUser = { id: number; username: string; displayName: string; email: string; phone: string; globalRole: string; mustChangePassword: boolean };
 type MembershipCompany = Company & { role: string; roleName?: string; permissions: Permission[] };
 type RoleOption = { id?: number | string; key?: string; role?: string; name?: string; label?: string; description?: string; permissions?: Permission[] };
-type AuthSession = { user: AuthUser; companies: MembershipCompany[]; roles: RoleOption[] };
+type AuthSession = { trialAvailable?: boolean; user: AuthUser; companies: MembershipCompany[]; roles: RoleOption[] };
 type CompanyDraft = { name: string; shortName: string; taxNumber: string; invoiceAddress: string; bankName: string; bankAddress: string; bankAccount: string; bankRoutingNumber: string; phone: string };
 type MemberRow = { id: number; userId?: number; username: string; displayName: string; email: string; phone?: string; role?: string; roleKey?: string; roleName?: string; status: string; mustChangePassword?: boolean; canResetPassword?: boolean };
 type AuditLogRow = { id: number; companyId: number; companyName: string; actorUserId: number | null; actor: string; actorUsername: string; action: string; actionLabel: string; entityType: string; entityLabel: string; entityId: string; outcome: "success" | "failed" | "pending" | "cancelled"; summary: string; createdAt: string };
@@ -416,6 +422,7 @@ const navGroups: NavGroup[] = [
     { id: "dashboard", label: "工作台", icon: LayoutDashboard },
   ] },
   { id: "sales", label: "销售", icon: FileText, items: [
+    { id: "growth", label: "经营中心", icon: Activity, badge: "2.1" },
     { id: "crm", label: "客户跟进与商机", icon: Users },
     { id: "quotations", label: "销售报价", icon: FileText },
     { id: "intake", label: "智能采集", icon: Sparkles },
@@ -781,7 +788,7 @@ function useDashboardClock() {
   return now;
 }
 
-function Dashboard({ navigate, openOrder, modules = [] }: { modules?: ModuleMenuItem[]; navigate: (section: Section, id?:number) => void; openOrder?: (id: number) => void }) {
+function Dashboard({ navigate, openOrder, modules = [], onTool, onOpen }: Pick<GrowthProps, "onTool" | "onOpen"> & { modules?: ModuleMenuItem[]; navigate: (section: Section, id?:number) => void; openOrder?: (id: number) => void }) {
   const { overview, reviews, customers, orders, error } = useBackend();
   const { user, company, can, canAny } = useAccess();
   const now = useDashboardClock();
@@ -855,6 +862,8 @@ function Dashboard({ navigate, openOrder, modules = [] }: { modules?: ModuleMenu
         action={can("intake.create") ? <button className="primary-btn" onClick={() => navigate("intake")}><Plus size={17} />新建智能采集</button> : undefined}
       />
 
+      {!warehouseOnly && isSectionAllowed("growth", can, canAny) && <GrowthPulse
+        key={`${company.id}:${user.id}:${company.permissions.join("-")}`} companyId={company.id} onOpen={onOpen} onTool={onTool} />}
       <article className="panel workbench-shortcuts">
         <div className="panel-title"><div><span className="eyebrow">按业务域进入</span><h2>快捷工作台</h2></div><button type="button" className="text-btn workbench-configure" onClick={openShortcutSettings}><Settings size={15} />配置入口</button></div>
         {shortcutGroups.length > 0 ? <div className="workbench-shortcut-groups">
@@ -897,6 +906,7 @@ function Intake({ onReviewCreated, onOpenReview }: { onReviewCreated: () => void
   const { companyId } = useBackend();
   const fileRef = useRef<HTMLInputElement>(null);
   const captureForm = useRef<HTMLFormElement>(null);
+  const [fieldsReady, setFieldsReady] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<"idle" | "analyzing" | "ready" | "submitted">("idle");
   const [isDragging, setIsDragging] = useState(false);
@@ -907,6 +917,8 @@ function Intake({ onReviewCreated, onOpenReview }: { onReviewCreated: () => void
   const [uploadError, setUploadError] = useState("");
 
   async function analyze(nextFile: File) {
+    if (status === "analyzing" || !fieldsReady) return;
+    setReviewId("");
     setFile(nextFile);
     setStatus("analyzing");
     setUploadError("");
@@ -926,6 +938,7 @@ function Intake({ onReviewCreated, onOpenReview }: { onReviewCreated: () => void
       setStatus("ready");
     } catch (error) {
       setStatus("idle");
+      setFile(null);
       setUploadError(error instanceof Error ? error.message : "订单识别失败");
     }
   }
@@ -941,19 +954,19 @@ function Intake({ onReviewCreated, onOpenReview }: { onReviewCreated: () => void
       <SectionTitle eyebrow="智能采集" title="智能采集" />
       <div className="intake-layout">
         <article className="panel upload-panel">
-          <div className="panel-title"><div><span className="step-number">01</span><h2>上传订单文件</h2></div><span className="muted">支持 JPG、PNG、PDF · 平台上限 20MB（具体以已启用 AI 服务为准）</span></div>
+          <div className="panel-title"><div><span className="step-number">01</span><h2>上传订单文件</h2></div><span className="muted">支持 JPG、PNG、WebP、PDF · 平台上限 20MB（具体以已启用 AI 服务为准）</span></div>
           <form ref={captureForm} onSubmit={e=>e.preventDefault()}>
-            <CaptureFields companyId={companyId} entityType="intake_review"/>
+            <CaptureFields companyId={companyId} entityType="intake_review" onReadyChange={setFieldsReady}/>
           </form>
           <button
-            className={`dropzone ${isDragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
+            className={`dropzone ${isDragging ? "dragging" : ""} ${file ? "has-file" : ""}`} disabled={!fieldsReady || status === "analyzing"}
             onClick={() => fileRef.current?.click()}
             onDragOver={(event) => { event.preventDefault(); setIsDragging(true); }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={(event) => { event.preventDefault(); setIsDragging(false); const dropped = event.dataTransfer.files[0]; if (dropped) analyze(dropped); }}
           >
-            <input ref={fileRef} type="file" accept="image/*,.pdf" onChange={(event) => { const selected = event.target.files?.[0]; if (selected) analyze(selected); }} />
-            {file ? <><span className="upload-icon file-ready"><FileText size={28} /></span><strong>{file.name}</strong><span>{(file.size / 1024 / 1024).toFixed(2)} MB · 已安全上传</span><small>点击可替换文件</small></> : <><span className="upload-icon"><UploadCloud size={28} /></span><strong>拖拽订单文件到这里</strong><span>或点击选择本地文件</span><small>文件将存入受访问控制的服务器存储，并保留完整审计记录</small></>}
+            <input ref={fileRef} type="file" disabled={!fieldsReady || status === "analyzing"} accept="image/jpeg,image/png,image/webp,.pdf" onChange={(event) => { const selected = event.target.files?.[0]; event.target.value = ""; if (selected) void analyze(selected); }} />
+            {file ? <><span className="upload-icon file-ready"><FileText size={28} /></span><strong>{file.name}</strong><span>{(file.size / 1024 / 1024).toFixed(2)} MB · {status === "analyzing" ? "正在上传和识别" : "已创建审核任务"}</span><small>{status === "analyzing" ? "请稍候" : file.type.startsWith("image/") ? "审核通过后，照片会自动附在订单备注里" : "点击可替换文件"}</small></> : <><span className="upload-icon"><UploadCloud size={28} /></span><strong>{fieldsReady ? "拖拽订单文件到这里" : "正在准备订单字段"}</strong><span>{fieldsReady ? "或点击选择本地文件" : "字段就绪后即可选择订单文件"}</span><small>文件将存入受访问控制的服务器存储，并保留完整审计记录</small></>}
           </button>
           <div className="privacy-note"><ShieldCheck size={17} /><span><strong>数据安全：</strong>文件仅发送至当前公司配置的识别服务；请按所选供应商协议确认数据留存与训练政策。</span></div>
         </article>
@@ -1052,6 +1065,7 @@ function Review() {
       {current ? <article className="panel review-detail">
         <div className="panel-title"><div><span className="eyebrow">{current.id}</span><h2>字段对照审核</h2></div><Badge tone={current.risk ? "amber" : "green"}>{current.risk ? `${current.risk} 项需确认` : "校验通过"}</Badge></div>
         <CaptureValues companyId={companyId} entityType="intake_review" recordId={current.id}/>
+        {canApprove && <ReviewSourceImage key={companyId + ":" + current.id} companyId={companyId} taskId={current.id} />}
         <div className="review-summary"><span><strong>{String(editExtraction.customerName ?? current.company)}</strong><small>{current.customerCode ? `已匹配客户 ${current.customerCode}` : "审核通过后自动建档"}</small></span><span><strong>{money(Number(editExtraction.amountIncludingTax ?? 0))}</strong><small>含税总额</small></span><span><strong>{Math.round(Number(editExtraction.taxRate ?? 0) * 100)}%</strong><small>税率</small></span></div>
         <div className="review-fields">{reviewFieldDefinitions.map(field => { const confidence = Math.round(Number(((editExtraction.fieldConfidence ?? {}) as Record<string, number>)[field.key] ?? editExtraction.confidence ?? .9) * 100); return <label key={field.key} className={confidence < 80 ? "needs-review" : ""}><span>{field.label}{confidence < 80 && <Badge tone="amber">需确认</Badge>}</span><input disabled={!canApprove} value={formatField(field.key, editExtraction[field.key])} onChange={event => { const nextValue = parseField(field.key, event.target.value); setEditedExtractions(values => ({ ...values, [current.id]: { ...(values[current.id] ?? current.extraction), [field.key]: nextValue } })); }} /><small>{confidence}%</small></label>; })}</div>
         {currentStatementRows.length > 0 && <StatementRowsTable rows={currentStatementRows} groups={groups} editable={canApprove} onPatch={patchStatementRow} />}
@@ -1567,8 +1581,11 @@ function CustomersPage({ detailTarget = null, onNavigate }: { detailTarget?: Ent
       <button data-dialog-dismiss className="modal-backdrop" aria-label="关闭" onClick={() => setCustomerDetail(null)} />
       <form className={`modal-card modal-wide ${canCorrect ? "" : "is-readonly"}`} onSubmit={updateCustomer}>
         <div className="panel-title"><div><span className="eyebrow">{String(customerDetail.code)}</span><h2>客户详情与开票资料</h2></div><button disabled={saving} data-dialog-dismiss type="button" className="icon-only" onClick={() => setCustomerDetail(null)}><X size={19} /></button></div>
+        {!!customerDetail.mergedIntoId && <div role="status" className="field-help">此档案已归并到 {String(customerDetail.mergedIntoName)}。历史单据仍可查看。
+          <button type="button" className="text-btn" onClick={() => { if (confirmWorkspaceNavigation("customers")) void openCustomer(Number(customerDetail.mergedIntoId)); }}>查看主档</button>
+        </div>}
         <div className="detail-summary">{can("orders.read") && <><span><small>累计订单</small><strong>{String(customerDetail.orderCount ?? 0)}</strong></span><span><small>累计成交</small><strong>{money(Number(customerDetail.totalAmount ?? 0))}</strong></span></>}<span><small>资料版本</small><strong>V{String(customerDetail.version)}</strong></span></div>
-        <fieldset disabled={!canCorrect} className="settings-fieldset"><div className="form-grid">
+        <fieldset disabled={!canCorrect || !!customerDetail.mergedIntoId} className="settings-fieldset"><div className="form-grid">
           <label><span>客户名称 *</span><input disabled={saving} name="name" required defaultValue={String(customerDetail.name)} /></label><label><span>统一社会信用代码</span><input disabled={saving} name="taxNumber" maxLength={20} defaultValue={String(customerDetail.taxNumber ?? "")} /><small className="field-help">留空时标记为“待更新”，且不能发起开票。</small></label>
           <label><span>联系人</span><input disabled={saving} name="contactName" defaultValue={String(customerDetail.contactName)} /></label><label><span>联系电话</span><input disabled={saving} name="contactPhone" defaultValue={String(customerDetail.contactPhone)} /></label>
           <label className="wide"><span>开票地址</span><input disabled={saving} name="invoiceAddress" defaultValue={String(customerDetail.invoiceAddress)} /></label><label><span>开票电话</span><input disabled={saving} name="invoicePhone" defaultValue={String(customerDetail.invoicePhone)} /></label>
@@ -1578,7 +1595,7 @@ function CustomersPage({ detailTarget = null, onNavigate }: { detailTarget?: Ent
         <CustomerOverviewPanel companyId={companyId} customerId={Number(customerDetail.id)} onNavigate={onNavigate ? target => { if (!confirmWorkspaceNavigation("customers")) return; setCustomerDetail(null); onNavigate(target); } : undefined} />
         <ChangeHistory rows={customerAudit} hasMore={customerAuditHasMore} loadingMore={customerAuditLoading} onLoadMore={() => void loadOlderCustomerAudit()} />
         {formError && <p className="form-error">{formError}</p>}
-        {canCorrect ? <div className="review-actions split-actions">{String(customerDetail.status) === "archived" ? <button type="button" className="secondary-btn" disabled={saving} onClick={() => void restoreCustomer()}>恢复客户</button> : <button type="button" className="danger-btn" disabled={saving} onClick={() => void archiveCustomer()}><Trash2 size={15} />归档客户</button>}<span /><button disabled={saving} data-dialog-dismiss type="button" className="secondary-btn" onClick={() => setCustomerDetail(null)}>取消</button><button className="primary-btn" disabled={saving || !entityFields.ready}>{saving ? "正在保存..." : "保存并记录版本"}</button></div> : <div className="review-actions"><button disabled={saving} data-dialog-dismiss type="button" className="secondary-btn" onClick={() => setCustomerDetail(null)}>关闭</button></div>}
+        {canCorrect && !customerDetail.mergedIntoId ? <div className="review-actions split-actions">{String(customerDetail.status) === "archived" ? <button type="button" className="secondary-btn" disabled={saving} onClick={() => void restoreCustomer()}>恢复客户</button> : <button type="button" className="danger-btn" disabled={saving} onClick={() => void archiveCustomer()}><Trash2 size={15} />归档客户</button>}<span /><button disabled={saving} data-dialog-dismiss type="button" className="secondary-btn" onClick={() => setCustomerDetail(null)}>取消</button><button className="primary-btn" disabled={saving || !entityFields.ready}>{saving ? "正在保存..." : "保存并记录版本"}</button></div> : <div className="review-actions"><button disabled={saving} data-dialog-dismiss type="button" className="secondary-btn" onClick={() => setCustomerDetail(null)}>关闭</button></div>}
       </form>
     </GuardedModalLayer>}
   </div>;
@@ -1615,7 +1632,7 @@ function OrderListPager({ page, pageSize, total, loading, onPage, onPageSize }: 
 
 function OrdersPage({ detailTarget = null, customerTarget }: { detailTarget?: EntityDetailTarget | null; customerTarget?: { customerId?: number; requestKey?: number } | null }) {
   const { companyId, orders, refresh } = useBackend();
-  const { can } = useAccess();
+  const { can, company } = useAccess();
   const { groups, error: groupsError } = useCustomerGroups(companyId, true);
   const canCreate = can("orders.write");
   const canCorrect = can("records.correct");
@@ -1794,7 +1811,7 @@ function OrdersPage({ detailTarget = null, customerTarget }: { detailTarget?: En
     {customerFilter > 0 && <div className="feedback-banner">客户筛选：{allOrders.find(order => order.customerId === customerFilter)?.customer || `客户 #${customerFilter}`}<button type="button" className="button-link" onClick={() => { setCustomerFilter(0); setOrderPage(1); }}>清除客户筛选</button></div>}
     <div className="status-tabs">{([{ key: "all", label: "全部" }, { key: "pending_review", label: "待审核" }, { key: "stored", label: "已入库" }, { key: "pending_invoice", label: "待开票" }, { key: "completed", label: "已完成" }, { key: "exception", label: "异常" }, { key: "cancelled", label: "已取消" }] as const).map(item => <button key={item.key} className={statusFilter === item.key ? "active" : ""} onClick={() => { setStatusFilter(item.key); setOrderPage(1); }}>{item.label} <span>{orderCounts[item.key] ?? 0}</span></button>)}</div>
     <article className="panel"><div className="table-toolbar" data-workspace-filter><SearchBox placeholder="搜索订单、客户、部门或商品" value={orderQuery} onChange={setOrderQuery} /><div className="button-row"><label>从 <input type="date" aria-label="订单开始日期" value={orderDateFrom} onChange={event => { setOrderDateFrom(event.target.value); setOrderPage(1); }} /></label><label>至 <input type="date" aria-label="订单结束日期" value={orderDateTo} onChange={event => { setOrderDateTo(event.target.value); setOrderPage(1); }} /></label><button type="button" className="icon-text-btn" onClick={() => void loadAllOrders()}>刷新</button>{canExport && <button className="icon-text-btn action-link" disabled={orderExporting || orderListLoading || orderQuery.trim() !== appliedOrderQuery} onClick={() => void exportFilteredOrders()}><Download size={16} />{orderExporting ? "正在导出..." : "导出筛选订单"}</button>}</div></div>{(detailError || groupsError) && <p className="form-error" role="alert">{detailError || groupsError}</p>}{orderListLoading ? <p className="empty-queue" role="status">正在加载订单...</p> : <OrdersTable rows={allOrders} onSelect={id => void openOrder(id)} />}<OrderListPager page={orderPage} pageSize={orderPageSize} total={orderTotal} loading={orderListLoading} onPage={setOrderPage} onPageSize={value => { setOrderPageSize(value); setOrderPage(1); }} /></article>
-    {showForm && <SalesOrderCreateModal preset={salesPreset} companyId={companyId} canBill={can("payments.write")} assignmentFields={<OrganizationAssignmentFields groups={groups} groupId={newAssignment.groupId} customerId={newAssignment.customerId} orgUnitId={newAssignment.orgUnitId} onChange={setNewAssignment} />} onClose={() => setShowForm(false)} onCreated={async () => { await refresh(); await loadAllOrders(); }} />}
+    {showForm && <SalesOrderCreateModal permissions={company?.permissions} customerId={newAssignment.customerId} preset={salesPreset} companyId={companyId} canBill={can("payments.write")} assignmentFields={<OrganizationAssignmentFields groups={groups} groupId={newAssignment.groupId} customerId={newAssignment.customerId} orgUnitId={newAssignment.orgUnitId} onChange={setNewAssignment} />} onClose={() => setShowForm(false)} onCreated={async () => { await refresh(); await loadAllOrders(); }} />}
     <DataMigrationImportModal
       open={showMigrationImport}
       companyId={companyId}
@@ -1810,6 +1827,7 @@ function OrdersPage({ detailTarget = null, customerTarget }: { detailTarget?: En
       <OrderOpeningPanel companyId={companyId} orderId={Number(orderDetail.id)} orderDate={String(orderDetail.orderDate)} migrationMode={String(orderDetail.migrationMode ?? "live")} canRead={can("finance.read")} canWrite={canCorrect && can("payments.write")} onChanged={async () => { await refresh(); await loadAllOrders(); setOrderDetail(null); }} />
       <OrderMigrationTrace trace={orderDetail.migrationProvenance as OrderMigrationProvenance | null | undefined} />
       <OrderFieldDetail companyId={companyId} orderId={Number(orderDetail.id)} />
+      <OrderEvidence key={companyId + ":" + orderDetail.id} companyId={companyId} orderId={Number(orderDetail.id)} />
       <div className="detail-summary four"><span><small>含税金额</small><strong>{orderCorrectionMoney(editOrderItems.length ? itemTotals?.amountIncludingTax : orderDetail.amountIncludingTax)}</strong></span><span><small>不含税金额</small><strong>{orderCorrectionMoney(editOrderItems.length ? itemTotals?.amountExcludingTax : orderDetail.amountExcludingTax)}</strong></span><span><small>税额</small><strong>{orderCorrectionMoney(editOrderItems.length ? itemTotals?.taxAmount : orderDetail.taxAmount)}</strong></span><span><small>开票状态</small><strong>{invoiceStatusLabel(String(orderDetail.invoiceStatus))}</strong></span></div>
       <div className="order-owner-strip"><span><small>客户归属公司</small><strong>{String(orderDetail.groupName ?? orderDetail.customerName ?? "—")}</strong></span><span><small>实际采购主体</small><strong>{String(orderDetail.entityName ?? orderDetail.customerName ?? "—")}</strong></span><span><small>采购部门</small><strong>{String(orderDetail.orgUnitPath ?? orderDetail.orgUnitName ?? "未分配部门")}</strong></span></div>
       <fieldset disabled={saving || !canCorrect || Boolean(orderDetail.correctionBlockedReason)} className="settings-fieldset"><div className="form-grid">
@@ -4088,8 +4106,42 @@ function SecureCompanySelector({ session, onSelect, onLogout, onCreate }: { sess
   return <div className="company-gate secure-company-gate"><div className="gate-top"><div className="gate-brand"><span><Sparkles size={24} /></span><div><strong>智序</strong></div></div><div className="gate-user"><AccountAvatar key={session.user.id} userId={session.user.id} name={session.user.displayName || session.user.username} /><div><strong>{session.user.displayName || session.user.username}</strong><small>@{session.user.username}</small></div><button onClick={() => void onLogout()}><LogOut size={15} />退出</button></div></div><main><div className="company-gate-heading"><div><span className="eyebrow">选择工作空间</span><h1>进入哪一家公司？</h1><p>这里只显示你已加入的公司。客户、订单、税务和权限均按公司独立管理。</p></div>{canCreate && <button className="company-create-button" onClick={onCreate}><Plus size={17} />新增公司</button>}</div><div className="company-choice-grid">{session.companies.map(company => <article className="company-choice" key={company.id}><div className="company-choice-head"><span>{(company.shortName || company.name).slice(0, 1)}</span><Badge tone="blue">{company.roleName || roleLabel(company.role, session.roles)}</Badge></div><h2>{company.name}</h2><dl><div><dt>税号</dt><dd>{company.taxNumber || "未设置"}</dd></div><div><dt>开户行</dt><dd>{company.bankName || "未设置"}</dd></div></dl><button className="primary-btn full-btn" onClick={() => onSelect(company)}>进入公司 <ArrowRight size={17} /></button></article>)}</div></main></div>;
 }
 
-function NoCompanyState({ user, onLogout, onCreate }: { user: AuthUser; onLogout: () => Promise<void>; onCreate: () => void }) {
+function NoCompanyState({ user, onLogout, onCreate, onExample }: { onExample?: (id:number) => Promise<void>; user: AuthUser; onLogout: () => Promise<void>; onCreate: () => void }) {
   const canCreate = user.globalRole === "platform_admin";
+  const [loadingTrial, setLoadingTrial] = useState(false);
+  const [trialError, setTrialError] = useState("");
+  const [readyTrial, setReadyTrial] = useState<number>();
+  async function example() {
+    if (!onExample || loadingTrial) return;
+    setLoadingTrial(true); setTrialError("");
+    try {
+      let id = readyTrial;
+      if (!id) {
+        const response = await apiFetch("/api/growth/example", { method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({confirm:true}) });
+        const body = await response.json();
+        if (!response.ok || !Number.isSafeInteger(body.companyId)) throw new Error(body.error || "暂时无法创建示例公司。");
+        id = Number(body.companyId);
+        setReadyTrial(id);
+      }
+      await onExample(id);
+    } catch (err) {
+      setTrialError(err instanceof Error ? err.message : "请刷新并重试。");
+    } finally { setLoadingTrial(false); }
+  }
+  if (canCreate && onExample) return <div className="company-gate no-company-gate">
+    <div className="gate-brand"><span><Building2 size={24}/></span><strong>智序 CRM · 2.1 体验版</strong></div>
+    <main><span className="eyebrow">独立体验空间</span>
+      <h1>先用一家公司试试接单</h1>
+      <p>示例公司包含虚构客户、报价、库存和跟进记录。可以直接试算、转单和查看操作日记。数据只保存在这台电脑的体验版目录。</p>
+      {trialError && <p role="alert">{trialError}</p>}
+      <div className="no-company-actions">
+        <button type="button" className="primary-btn" disabled={loadingTrial} onClick={() => void example()}>
+          {loadingTrial ? "正在准备…" : readyTrial ? "刷新并进入" : "创建示例公司"}</button>
+        <button type="button" className="secondary-btn" onClick={onCreate} disabled={loadingTrial || !!readyTrial}>创建空白公司</button>
+        <button type="button" className="secondary-btn no-company-logout" disabled={loadingTrial} onClick={() => void onLogout()}>退出登录</button>
+      </div></main><small className="gate-foot">体验版与原版分开运行，请使用虚构资料。</small>
+  </div>;
   return <div className="company-gate no-company-gate"><div className="gate-brand"><span><Sparkles size={24} /></span><div><strong>智序</strong><small>企业生产管理平台</small></div></div><main><span className="no-company-icon"><Building2 size={30} /></span><span className="eyebrow">尚未分配工作空间</span><h1>{user.displayName || user.username}，你还没有加入任何公司</h1><p>{canCreate ? "当前账号拥有平台管理身份，可以直接创建第一家公司并成为公司所有者。" : "请联系公司管理员，将你的账号添加到公司并分配角色。完成后重新登录即可看到公司。"}</p><div className="no-company-actions">{canCreate && <button className="primary-btn" onClick={onCreate}><Plus size={16} />创建第一家公司</button>}<button className="secondary-btn no-company-logout" onClick={() => void onLogout()}><LogOut size={16} />退出登录</button></div></main><small className="gate-foot">公司数据默认相互隔离，未授权账号无法访问</small></div>;
 }
 
@@ -4099,6 +4151,7 @@ function isSectionAllowed(section: Section, can: (permission: Permission) => boo
   if (section === "intake") return can("intake.create");
   if (section === "review") return can("reviews.read");
   if (section === "customers") return can("customers.read");
+  if (section === "growth") return can("company.read") && (canAny("orders.read","finance.read") || (can("customers.read") && can("crm.read")));
   if (section === "crm") return can("customers.read") && can("crm.read");
   if (section === "quotations") return can("orders.read") && can("quotations.read");
   if (section === "returns") return can("inventory.read") && (can("orders.read") || can("suppliers.read"));
@@ -4375,7 +4428,7 @@ function SecureApplication({ onSwitchCompany, onLogout, standalone = false }: { 
   const [mobileNav, setMobileNav] = useState(false);
   const [moduleNavCollapsed, setModuleNavCollapsed] = useState(false);
   const [detailTarget, setDetailTarget] = useState<EntityDetailTarget | null>(null);
-  const [businessTargets, setBusinessTargets] = useState<Partial<Record<Section, { id?: number; warehouseId?: number; customerId?: number; orderId?: number; accountId?: number; paymentId?: number; sourceType?: "sales_order" | "purchase_receipt"; sourceId?: number; entity?: "contact" | "opportunity" | "activity"; requestKey: number }>>>({});
+  const [businessTargets, setBusinessTargets] = useState<Partial<Record<Section, { tool?: GrowthTool; poolView?: "pending" | "overdue"; inboxId?: number; id?: number; warehouseId?: number; customerId?: number; orderId?: number; accountId?: number; paymentId?: number; sourceType?: "sales_order" | "purchase_receipt"; sourceId?: number; entity?: "contact" | "opportunity" | "activity"; requestKey: number }>>>({});
   const detailSequence = useRef(0);
   const windowOpenSequence = useRef(0);
   const liveWindow = useRef(false);
@@ -4469,7 +4522,7 @@ function SecureApplication({ onSwitchCompany, onLogout, standalone = false }: { 
     if (standalone && next === "custom-modules" && target.id !== standaloneCustomId) return false;
     if (checkDirty && !confirmWorkspaceNavigation(section)) return false;
     detailSequence.current += 1;
-    setBusinessTargets(current => ({ ...current, [next]: { id: target.id, warehouseId: target.warehouseId, customerId: target.customerId, orderId: target.orderId, accountId: target.accountId, paymentId: target.paymentId, sourceType: target.sourceType, sourceId: target.sourceId, entity: target.entity, requestKey: detailSequence.current } }));
+    setBusinessTargets(current => ({ ...current, [next]: { tool: target.tool, poolView: target.poolView, inboxId: target.inboxId, id: target.id, warehouseId: target.warehouseId, customerId: target.customerId, orderId: target.orderId, accountId: target.accountId, paymentId: target.paymentId, sourceType: target.sourceType, sourceId: target.sourceId, entity: target.entity, requestKey: detailSequence.current } }));
     setDetailTarget(target.searchDetail ? { ...target.searchDetail, token: detailSequence.current } : next === "orders" && target.id ? { kind: "order", id: target.id, token: detailSequence.current } : null);
     setSelectedModule(next === "custom-modules" ? target.id : undefined);
     setSection(next); setNavigationSection(next); setNavigationDomain((next === "custom-modules" && modules.find(m=>m.id===target.id)?.group) || navigationDomainForSection(next)); setMobileNav(false);
@@ -4602,16 +4655,33 @@ function SecureApplication({ onSwitchCompany, onLogout, standalone = false }: { 
     return applyDesktopTarget({ ...target, module: next });
   }
 
+  function openLinkedTarget(target: DesktopWindowTarget) {
+    if (!isSectionAllowed(target.module as Section, can, canAny)) {
+      setWindowNotice("此单据需要相应的业务查看权限。");
+      return;
+    }
+    if ((standalone || nativeDesktop) && target.module !== section) requestBusinessWindow(target);
+    else applyDesktopTarget(target);
+  }
+  function openGrowth(tool: GrowthTool, id?: number) { openLinkedTarget(growthLink(tool, id)); }
+  function openOriginal(target: GrowthTarget, id: number) { openLinkedTarget(originalLink(target, id)); }
+
   function renderBusinessPage(section: Section) {
     const financeView = financeWorkspaceView(section);
     const organizationView = section === "hr-departments" ? "departments" : section === "hr-employees" ? "employees" : section === "hr-permissions" ? "permissions" : undefined;
     return <TablePreferenceScopeProvider scope={{ companyId: company.id, userId: user.id }}><FieldScope companyId={company.id} canManage={can("custom_fields.manage")}>
-        {section === "dashboard" && isSectionAllowed("dashboard", can, canAny) && <Dashboard navigate={navigate} modules={modules} openOrder={id => openSearchResult({ type: "order", id, title: "", subtitle: "", status: "" })} />}
+        {section === "dashboard" && isSectionAllowed("dashboard", can, canAny) && <Dashboard navigate={navigate} modules={modules} onOpen={openOriginal} onTool={openGrowth} openOrder={id => openSearchResult({ type: "order", id, title: "", subtitle: "", status: "" })} />}
+        {section === "growth" && isSectionAllowed("growth", can, canAny) &&
+          <GrowthCenter key={`${company.id}:${user.id}:${company.permissions.join("-")}:${businessTargets.growth?.requestKey}`}
+            companyId={company.id} currentUserId={user.id} permissions={company.permissions} role={company.role}
+            tool={businessTargets.growth?.tool} targetId={businessTargets.growth?.inboxId ? -businessTargets.growth.inboxId
+              : businessTargets.growth?.poolView === "pending" ? -1 : businessTargets.growth?.poolView === "overdue" ? -2 : businessTargets.growth?.id}
+            onOpen={openOriginal} onTool={openGrowth} onChanged={() => refresh()} />}
         {section === "intake" && can("intake.create") && <Intake onReviewCreated={() => { void refresh(); }} onOpenReview={() => navigate("review")} />}
         {section === "review" && can("reviews.read") && <Review />}
         {section === "customers" && can("customers.read") && <CustomersPage detailTarget={detailTarget && detailTarget.kind !== "order" ? detailTarget : null} onNavigate={openBusinessTarget} />}
-        {section === "crm" && can("customers.read") && can("crm.read") && <CrmPage companyId={company.id} currentUserId={user.id} permissions={company.permissions} detailTarget={businessTargets.crm} onOpenQuotation={id => openBusinessTarget({ module: "quotations", id })} onOpenOrder={id => openBusinessTarget({ module: "orders", id })} onChanged={() => refresh()} key={company.id} />}
-        {section === "quotations" && can("orders.read") && can("quotations.read") && <QuotationsPage companyId={company.id} currentUserId={user.id} permissions={company.permissions} detailTarget={businessTargets.quotations} onOpenOpportunity={id => openBusinessTarget({ module: "crm", id, entity: "opportunity" })} onChanged={() => refresh()} onOpenOrder={id => openBusinessTarget({ module: "orders", id })} key={company.id} />}
+        {section === "crm" && can("customers.read") && can("crm.read") && <CrmPage onCase={messageId => openGrowth("cases", -messageId)} companyId={company.id} currentUserId={user.id} permissions={company.permissions} detailTarget={businessTargets.crm} onOpenQuotation={id => openBusinessTarget({ module: "quotations", id })} onOpenOrder={id => openBusinessTarget({ module: "orders", id })} onChanged={() => refresh()} key={company.id} />}
+        {section === "quotations" && can("orders.read") && can("quotations.read") && <QuotationsPage companyId={company.id} currentUserId={user.id} permissions={company.permissions} detailTarget={businessTargets.quotations} onDecision={canUseTool("decision",company.permissions,company.role) ? id => openGrowth("decision",id) : undefined} onOpenOpportunity={id => openBusinessTarget({ module: "crm", id, entity: "opportunity" })} onChanged={() => refresh()} onOpenOrder={id => openBusinessTarget({ module: "orders", id })} key={company.id} />}
         {section === "returns" && isSectionAllowed("returns", can, canAny) && <ReturnsPage companyId={company.id} permissions={company.permissions} detailTarget={businessTargets.returns} onOpenInventoryDocument={id => openBusinessTarget({ module: "inventory-documents", id })} onOpenSettlementBill={id => openBusinessTarget({ module: "settlements", id })} onChanged={() => refresh()} key={company.id} />}
         {financeView && can("finance.read") && <SettlementsPage view={financeView} onOpenSource={target => openBusinessTarget(target)} onOpenBill={(id, direction) => openBusinessTarget({ module: settlementBillWorkspace(direction), id })} onOpenAccountLedger={accountId => openBusinessTarget({ module: "cash-ledger", accountId })} currentUserId={user.id} companyId={company.id} permissions={company.permissions} detailTarget={businessTargets[section]} onChanged={() => refreshRequired()} key={`${company.id}:${section}`} />}
         {section === "products" && can("products.read") && <ProductsPage companyId={company.id} canReadProducts={can("products.read")} canWriteProducts={can("products.write")} canReadSuppliers={can("suppliers.read")} canWriteSuppliers={can("suppliers.write")} view="products" />}
@@ -4646,10 +4716,11 @@ function SecureApplication({ onSwitchCompany, onLogout, standalone = false }: { 
     </FieldScope></TablePreferenceScopeProvider>;
   }
 
-  const assistantEntry = <AiAssistant currentUserId={user.id} companyId={company.id} companyName={company.shortName || company.name} permissions={company.permissions} module={section} moduleLabel={activeLabel} isSystemAdmin={user.globalRole === "platform_admin"} onOpenReview={() => navigate("review")} />;
+  const chatEntry = <CompanyChat key={company.id + ":" + user.id} companyId={company.id} userId={user.id} userName={user.displayName} />;
+  const assistantEntry = <AiAssistant role={company.role} currentUserId={user.id} companyId={company.id} companyName={company.shortName || company.name} permissions={company.permissions} module={section} moduleLabel={activeLabel} isSystemAdmin={user.globalRole === "platform_admin"} onOpenReview={() => navigate("review")} />;
   const recoveryEntry = <GlobalPendingOperationRecovery currentUserId={user.id} companyId={company.id} permissions={company.permissions} onOpenTarget={target => { const destination = recoveredWorkspaceTarget(target); return destination ? openBusinessTarget(destination) : false; }} />;
-  const workspace = <NativeBusinessWorkspace tools={<>{standalone && assistantEntry}{standalone && recoveryEntry}</>} label={activeLabel} moduleId={section} companyName={company.name} standalone={standalone} notice={windowNotice} onOpenWindow={!standalone && !nativeDesktop ? () => { requestBusinessWindow(section === "custom-modules" && businessTargets["custom-modules"]?.id
-    ? {module:section,id:businessTargets["custom-modules"]?.id} : {module:section}); } : undefined} onRetry={failedWindowTarget ? () => { requestBusinessWindow(failedWindowTarget); } : undefined} onOpenInline={!standalone && failedWindowTarget ? () => { applyDesktopTarget(failedWindowTarget); } : undefined}>
+  const workspace = <NativeBusinessWorkspace tools={<>{standalone && chatEntry}{standalone && assistantEntry}{standalone && recoveryEntry}</>} label={activeLabel} moduleId={section} companyName={company.name} standalone={standalone} notice={windowNotice} onOpenWindow={!standalone && !nativeDesktop ? () => { requestBusinessWindow(section === "custom-modules" && businessTargets["custom-modules"]?.id
+    ? {module:section,id:businessTargets["custom-modules"]?.id} : section === "growth" ? lastAppliedTarget.current : {module:section}); } : undefined} onRetry={failedWindowTarget ? () => { requestBusinessWindow(failedWindowTarget); } : undefined} onOpenInline={!standalone && failedWindowTarget ? () => { applyDesktopTarget(failedWindowTarget); } : undefined}>
     {standalone && !isSectionAllowed(standaloneModule as Section, can, canAny) ? <div className="panel" role="alert">当前账号没有此模块的访问权限。请在主窗口重新确认权限。</div> : renderBusinessPage(section)}
   </NativeBusinessWorkspace>;
   if (standalone) return workspace;
@@ -4671,7 +4742,7 @@ function SecureApplication({ onSwitchCompany, onLogout, standalone = false }: { 
     <main className="main-area">
       <header className="topbar"><div className="topbar-left"><button className="menu-btn" aria-label="打开导航" onClick={() => setMobileNav(true)}><Menu size={21} /></button><button className="module-toggle" type="button" aria-label={moduleNavCollapsed ? "展开二级导航" : "收起二级导航"} title={moduleNavCollapsed ? "展开二级导航" : "收起二级导航"} onClick={() => setModuleNavCollapsed(value => !value)}><Menu size={18} /></button><div className="module-breadcrumb" aria-label="当前位置">{activePageDomainLabel !== activeLabel && <><span>{activePageDomainLabel}</span><ChevronRight size={13} /></>}<strong>{activeLabel}</strong></div></div><div className="topbar-right">
         <button className="company-switch" onClick={guardedSwitchCompany}><Building2 size={16} /><span>{company.shortName}</span><ChevronDown size={14} /></button>
-        {canAny("customers.read", "orders.read") && <GlobalSearch onSelect={openSearchResult} />}{can("company.read") && <NotificationCenter navigate={navigate} />}{assistantEntry}{recoveryEntry}
+        {canAny("customers.read", "orders.read") && <GlobalSearch onSelect={openSearchResult} />}{can("company.read") && <NotificationCenter navigate={navigate} />}{chatEntry}{assistantEntry}{recoveryEntry}
         <span className={`system-status ${error ? "is-error" : ""}`}><i />{loading ? "正在连接数据" : error ? "后端连接异常" : "系统运行正常"}</span><button className="top-logout" aria-label="退出登录" title="退出登录" onClick={() => void guardedLogout()}><LogOut size={17} /></button>
       </div></header>
       {workspace}
@@ -4679,7 +4750,7 @@ function SecureApplication({ onSwitchCompany, onLogout, standalone = false }: { 
   </div>;
 }
 
-function normalizeSession(payload: { user?: Partial<AuthUser>; companies?: Array<Record<string, unknown>>; roles?: RoleOption[] }): AuthSession {
+function normalizeSession(payload: { trialAvailable?: boolean; user?: Partial<AuthUser>; companies?: Array<Record<string, unknown>>; roles?: RoleOption[] }): AuthSession {
   if (!payload.user?.id || !payload.user.username) throw new Error("登录会话数据不完整");
   const user: AuthUser = {
     id: Number(payload.user.id), username: String(payload.user.username), displayName: String(payload.user.displayName ?? payload.user.username), email: String(payload.user.email ?? ""), phone: String(payload.user.phone ?? ""), globalRole: String(payload.user.globalRole ?? "user"), mustChangePassword: Boolean(payload.user.mustChangePassword),
@@ -4691,7 +4762,17 @@ function normalizeSession(payload: { user?: Partial<AuthUser>; companies?: Array
       id: Number(row.id), name: String(row.name ?? "未命名公司"), shortName: String(row.shortName ?? row.name ?? "公司"), taxNumber: String(row.taxNumber ?? ""), invoiceAddress: String(row.invoiceAddress ?? ""), bankName: String(row.bankName ?? ""), bankAddress: String(row.bankAddress ?? ""), bankAccount: String(row.bankAccount ?? ""), bankRoutingNumber: String(row.bankRoutingNumber ?? ""), phone: String(row.phone ?? ""), status: String(row.status ?? "active"), revision: Number(row.revision ?? 1), role: String(row.role ?? row.roleKey ?? "viewer"), roleName: String(row.roleName ?? ""), permissions,
     };
   });
-  return { user, companies, roles: payload.roles ?? [] };
+  return { user, companies, roles: payload.roles ?? [], trialAvailable: payload.trialAvailable === true };
+}
+
+function ChatDocument() {
+  const { company, user } = useAccess();
+  const name = company.shortName || company.name;
+  useEffect(() => {
+    document.title = "内部聊天 · " + name + " · 智序";
+    window.dispatchEvent(new Event("zhixu:desktop-ready"));
+  }, [name]);
+  return <CompanyChat companyId={company.id} userId={user.id} userName={user.displayName} standalone={true} />;
 }
 
 function AssistantDocument({ initialTarget }: { initialTarget: DesktopWindowTarget }) {
@@ -4733,7 +4814,7 @@ function AssistantDocument({ initialTarget }: { initialTarget: DesktopWindowTarg
     const result = await openDesktopBusinessWindow({ companyId: company.id, userId: user.id, target: { module: "review" } });
     if (!result.opened) window.alert(result.reason || "请从主窗口打开审核中心。");
   }
-  return <AiAssistant standalone initialConversationId={target.conversationId} currentUserId={user.id}
+  return <AiAssistant role={company.role} standalone initialConversationId={target.conversationId} currentUserId={user.id}
     companyId={company.id} companyName={name} permissions={company.permissions}
     module={source} moduleLabel={label} isSystemAdmin={user.globalRole === "platform_admin"} onOpenReview={review} />;
 }
@@ -4771,10 +4852,11 @@ export default function Home() {
   const standalone = hasDesktopWindowFlag(desktopSearch);
   const childTarget = standalone ? readDesktopWindowTarget(desktopSearch, window.location.hash) : null;
   const assistantWindow = childTarget?.module === "assistant";
+  const chatWindow = childTarget?.module === "chat";
 
   useEffect(() => {
-    if (assistantWindow && !loading && !session) window.close();
-  }, [assistantWindow, loading, session]);
+    if ((assistantWindow || chatWindow) && !loading && !session) window.close();
+  }, [assistantWindow, chatWindow, loading, session]);
 
   const loadSession = useCallback(async () => {
     const sequence = ++sessionRequest.current;
@@ -4890,12 +4972,14 @@ export default function Home() {
   if (loading) return <div className="auth-loading"><div className="login-brand"><span><Sparkles size={25} /></span><div><strong>智序</strong><small>正在安全连接...</small></div></div><span className="auth-loader" /></div>;
   const bindingProblem = desktopSessionProblem(desktopSearch, typeof window === "undefined" ? "" : window.location.hash, session);
   if (bindingProblem) return <div className="auth-loading" role="alert"><AlertCircle size={30} /><h2>此独立窗口暂不可用</h2><p>{bindingProblem}</p><button className="primary-button" onClick={() => void refreshSession().catch(reason => setNotice(reason instanceof Error ? reason.message : "校验失败"))}>重新校验</button>{notice && <p>{notice}</p>}</div>;
+  if (!session && chatWindow) return <div className="auth-loading" role="alert">登录已失效，请从主窗口重新打开内部聊天。</div>;
   if (!session && assistantWindow) return <div className="auth-loading" role="alert">登录已失效，请从主窗口重新打开 AI 助手。</div>;
   if (!session) return <LoginPage notice={notice} onAuthenticated={async () => { await refreshSession(); notifyDesktopSessionChanged(); }} />;
   if (session.user.mustChangePassword) return <ForcedPasswordChange user={session.user} onChanged={refreshSession} onLogout={logout} />;
   const createDialog = showCompanyCreate && session.user.globalRole === "platform_admin" ? <CreateCompanyDialog onClose={() => setShowCompanyCreate(false)} onCreated={companyCreated} /> : null;
-  if (session.companies.length === 0) return <><NoCompanyState user={session.user} onLogout={logout} onCreate={() => setShowCompanyCreate(true)} />{createDialog}</>;
+  if (session.companies.length === 0) return <><NoCompanyState onExample={session.trialAvailable ? companyCreated : undefined} user={session.user} onLogout={logout} onCreate={() => setShowCompanyCreate(true)} />{createDialog}</>;
   if (!selectedCompany) return <><SecureCompanySelector session={session} onSelect={selectCompany} onLogout={logout} onCreate={() => setShowCompanyCreate(true)} />{createDialog}</>;
+  if (chatWindow) return <AccessContext.Provider key={selectedCompany.id + ":" + session.user.id} value={accessValue}><ChatDocument /></AccessContext.Provider>;
   if (assistantWindow) return <AccessContext.Provider key={`${session.user.id}:${selectedCompany.id}`} value={accessValue}><AssistantDocument initialTarget={childTarget} /></AccessContext.Provider>;
   return <AccessContext.Provider key={`${session.user.id}:${selectedCompany.id}`} value={accessValue}><BackendProvider companyId={selectedCompany.id} permissions={selectedCompany.permissions} enabled={canReadBackend}><SecureApplication onSwitchCompany={switchCompany} onLogout={logout} standalone={standalone} /></BackendProvider></AccessContext.Provider>;
 }

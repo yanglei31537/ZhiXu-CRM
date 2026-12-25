@@ -14,14 +14,14 @@
 
 ## 1. 从源码制作 Windows 安装包
 
-本节由构建人员执行一次。**v1.2.0 的源码 ZIP 不含现成的安装程序。** 请使用独立构建机和全新的源码目录，不要放入业务数据、备份、真实配置或签名私钥。已有安装包可跳过本节。
+本节由构建人员执行一次。**v2.2.0 的源码 ZIP 不含现成的安装程序。** 请使用独立构建机和全新的源码目录，不要放入业务数据、备份、真实配置或签名私钥。已有安装包可跳过本节。
 
 ### 准备源码和工具
 
-[下载源码 ZIP](https://github.com/yanglei131537-debug/ZhiXu-CRM/archive/refs/heads/main.zip) 并解压，打开包含 `package.json` 的目录。使用 Git 也可运行以下命令。
+[下载源码 ZIP](https://github.com/yanglei31537/ZhiXu-CRM/archive/refs/heads/main.zip) 并解压，打开包含 `package.json` 的目录。使用 Git 也可运行以下命令。
 
 ```sh
-git clone --depth 1 --branch main https://github.com/yanglei131537-debug/ZhiXu-CRM.git
+git clone --depth 1 --branch main https://github.com/yanglei31537/ZhiXu-CRM.git
 cd ZhiXu-CRM
 ```
 
@@ -42,7 +42,7 @@ Get-Help .\deploy\windows\Build-OfflineBundle.ps1 -Full
 构建机的个人证书库中应有含私钥的有效代码签名证书。将下面的示例路径改成实际路径，替换全部六个占位符。前四项是 64 位十六进制文件摘要，证书指纹为 40 位十六进制。当前脚本对时间戳服务要求 `http://` 格式，请使用签名机构认可的地址。这与员工登录使用的 HTTPS 地址无关。
 
 ```powershell
-$bundle = 'C:\ZhiXuBuild\ZhiXuSystem-1.2.0'
+$bundle = 'C:\ZhiXuBuild\ZhiXuSystem-2.2.0'
 $options = @{
     ReleaseTier                    = 'Formal'
     OutputDirectory                = $bundle

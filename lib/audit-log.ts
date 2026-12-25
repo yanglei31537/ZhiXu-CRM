@@ -1,6 +1,72 @@
 type AuditDatabaseRow = Record<string, unknown>;
 
+const GROWTH_ACTIONS: Record<string, string> = {
+  trial_create: "创建示例公司",
+  credit_policy: "设置客户授信",
+  credit_apply: "申请接单特批",
+  credit_approve: "批准接单特批",
+  credit_reject: "驳回接单特批",
+  credit_revoke: "撤销接单特批",
+  credit_used: "核销接单特批",
+  pool_add: "将资料纳入公海",
+  pool_claim: "领取公海记录",
+  pool_assign: "指派公海记录",
+  pool_rotate: "按规则分配公海记录",
+  pool_release: "将记录退回公海",
+  pool_recover: "回收超时公海记录",
+  pool_retire: "将记录移出公海",
+  pool_follow: "记录公海跟进",
+  pool_rules: "更新线索分配规则",
+  inbox_queue: "登记待认领来信",
+  inbox_link: "确认来信客户",
+  inbox_lead: "将来信转为线索",
+  inbox_dismiss: "忽略待认领来信",
+  decision_saved: "保存接单推演",
+  decision_watch: "委托数字员工跟进",
+  decision_check: "复核接单推演",
+  decision_noted: "跟进待办已完成",
+  decision_attention: "数字员工提示复核",
+  decision_pause: "暂停接单跟进",
+  decision_closed: "结束接单跟进",
+  decision_advice: "向助手请求推演建议",
+  automation_save: "保存经营规则",
+  automation_toggle: "启停经营规则",
+  automation_preview: "试跑经营规则",
+  automation_run: "执行经营规则",
+  automation_claim: "创建经营待办",
+  receipt_issue: "生成报价回签链接",
+  receipt_revoke: "撤销报价回签链接",
+  receipt_offline: "登记线下报价回执",
+  receipt_online: "提交外部报价回复",
+  service_case_create: "创建售后工单",
+  service_case_attach: "关联工单来信",
+  service_case_follow: "记录工单跟进",
+  service_case_assign: "调整工单负责人",
+  service_case_shipping: "核对售后发货",
+  service_case_answer: "登记工单答复",
+  service_case_close: "办结售后工单",
+  service_case_reopen: "重开售后工单",
+  service_case_escalate: "升级超时工单",
+  customer_merge: "归并客户档案",
+  customer_merge_undo: "撤销客户归并",
+  repeat_alias: "确认复购商品别名",
+  repeat_propose: "申请包装换算",
+  repeat_approve: "批准包装换算",
+  repeat_reject: "驳回包装换算",
+  repeat_revoke: "撤销复购规则",
+  repeat_quote: "核对复购报价",
+  migration_repeat_upload: "导入本地迁移包",
+  migration_repeat_confirm: "确认来源模板",
+  migration_repeat_validate: "分批校验迁移包",
+  migration_repeat_approve: "审批迁移批次",
+  migration_repeat_commit: "提交迁移批次",
+  migration_repeat_retry: "重新校验迁移包",
+  migration_repeat_remap: "重新核对迁移模板",
+  migration_repeat_cancel: "终止迁移任务",
+};
+
 const ACTION_LABELS: Record<string, string> = {
+  ...GROWTH_ACTIONS,
   ai_query: "处理业务请求",
   ai_query_request: "提交业务请求",
   ai_chat: "自由问答",
@@ -110,6 +176,16 @@ const ACTION_LABELS: Record<string, string> = {
 };
 
 const ENTITY_LABELS: Record<string, string> = {
+  order_credit_policy: "客户授信政策",
+  order_credit_request: "接单特批申请",
+  crm_pool_entry: "公海记录",
+  crm_pool_rule: "分配规则",
+  crm_inbox_pending: "来信认领",
+  decision_watch: "接单推演",
+  growth_automation: "经营自动化",
+  service_case: "售后工单",
+  repeat_customer: "客户复购",
+  migration_repeat_job: "重复迁移任务",
   ai_task: "AI 助手任务",
   account: "账号资料",
   company: "公司资料",
@@ -179,8 +255,19 @@ const ENTITY_ACTION_LABELS: Record<string, Record<string, string>> = {
 // can contain storage keys, contact data or service diagnostics and must never be sent
 // to the browser merely because a member can read the activity diary.
 const SAFE_DETAIL_FIELDS: Record<string, ReadonlyArray<[string, string]>> = {
+  order_credit_policy: [["customerId", "客户编号"], ["revision", "版本"]],
+  order_credit_request: [["customerId", "客户编号"], ["channel", "开单来源"], ["orderId", "订单编号"], ["revision", "版本"]],
+  crm_pool_entry: [["entryId", "公海记录编号"], ["opportunityId", "商机编号"], ["ownerUserId", "负责人"], ["previousOwnerUserId", "原负责人"], ["activityId", "跟进编号"]],
+  crm_pool_rule: [["holdingLimit", "在手上限"], ["dailyLimit", "每日上限"], ["recycleDays", "超时天数"]],
+  crm_inbox_pending: [["messageId", "来信编号"], ["entryId", "公海记录编号"], ["opportunityId", "商机编号"]],
+  decision_watch: [["revision", "方案版本"], ["taskId", "待办编号"], ["modeLabel", "操作方式"]],
+  growth_automation: [["triggerLabel", "触发条件"], ["createdCount", "新增待办"], ["escalatedCount", "升级数"], ["enabled", "已启用"], ["thresholdDays", "条件天数"], ["dueDays", "待办期限天数"], ["escalationDays", "升级逾期天数"], ["assigneeId", "指定负责人"], ["supervisorId", "升级主管"], ["assignmentMode", "分派方式"], ["actionLabel", "处理动作"], ["modeLabel", "执行方式"], ["revision", "版本"]],
+  service_case: [["revision", "版本"], ["ownerUserId", "负责人"]],
+  repeat_customer: [["quotationId", "报价单"], ["replayed", "复用已有草稿"], ["sourceId", "来源单据"], ["ruleId", "复购规则"], ["productRevision", "商品版本"], ["quantity", "原始数量"], ["unit", "原始单位"], ["factor", "换算倍数"], ["baseQuantity", "档案单位数量"], ["revision", "规则版本"]],
+  migration_repeat_job: [["rowCount", "来源行数"], ["templateRevision", "模板版本"], ["batchNumber", "批次号"], ["issueCount", "问题数"], ["phase", "迁移阶段"], ["projectId", "迁移项目"]],
+  crm_opportunity: [["lossCategory", "失单分类"], ["loss_category", "失单分类"]],
   company_member: [["role", "角色"]],
-  customer: [["code", "客户编号"], ["name", "客户"]],
+  customer: [["code", "客户编号"], ["name", "客户"], ["mergeId", "归并编号"], ["masterId", "主档编号"], ["sourceId", "来源编号"]],
   customer_group: [["code", "归属公司编号"], ["name", "归属公司"]],
   customer_org_unit: [["code", "部门编号"], ["name", "部门"], ["unitType", "类型"], ["customerName", "采购主体"]],
   customer_import: [["rowCount", "文件行数"], ["importedCount", "导入数"], ["errorCount", "错误数"]],
@@ -205,7 +292,7 @@ const SAFE_DETAIL_FIELDS: Record<string, ReadonlyArray<[string, string]>> = {
   settlement_payment: [["billId", "账单编号"], ["businessDate", "业务日期"], ["reversalOfId", "原流水"]],
   settlement_return_credit: [["returnId", "退货单编号"], ["kind", "类型"], ["businessDate", "业务日期"]],
   inventory_return: [["returnNumber", "退货单号"], ["sourceNumber", "原单号"], ["businessDate", "业务日期"]],
-  sales_quotation: [["quoteNumber", "报价单号"], ["quotationNumber", "报价单号"], ["convertedOrderId", "销售订单编号"]],
+  sales_quotation: [["quoteNumber", "报价单号"], ["quotationNumber", "报价单号"], ["convertedOrderId", "销售订单编号"], ["eventId", "回执记录"], ["revision", "报价版本"], ["decision", "回复"], ["linkId", "原链接记录"], ["expiresOn", "截止日期"]],
   order_item: [["orderNumber", "订单号"], ["productCode", "商品编号"], ["productName", "商品"]],
   report: [["reportType", "报表类型"], ["rowCount", "记录数"]],
   review: [["orderNumber", "订单号"], ["riskCount", "风险项"]],
@@ -243,9 +330,10 @@ export function presentAuditLog(row: AuditDatabaseRow): AuditLogItem {
   const entityLabel = ENTITY_LABELS[entityType] ?? "业务记录";
   const detailSummary = isTask ? summarizeAiDetail(action, detail) : summarizeAllowedDetail(entityType, detail);
   const reference = detailSummary || (!isTask && entityId ? `编号 ${entityId}` : "");
+  const subject = isTask || Object.hasOwn(GROWTH_ACTIONS, action) ? "" : entityLabel;
   const description = viaAssistant
-    ? actor + "通过 AI 助手" + actionLabel + (isTask ? "" : entityLabel)
-    : actor + (outcome === "failed" ? "尝试" : "") + actionLabel + entityLabel;
+    ? actor + "通过 AI 助手" + actionLabel + subject
+    : actor + (outcome === "failed" ? "尝试" : "") + actionLabel + subject;
 
   return {
     id: Number(row.id),
@@ -352,6 +440,7 @@ function summarizeAllowedDetail(entityType: string, detail: Record<string, unkno
   }
   for (const [key, label] of SAFE_DETAIL_FIELDS[entityType] ?? []) {
     if (!(key in detail) || detail[key] === null || detail[key] === "") continue;
+    if (!["string","number","boolean"].includes(typeof detail[key])) continue;
     const value = typeof detail[key] === "boolean" ? (detail[key] ? "是" : "否") : limitedText(detail[key], 80);
     if (value) parts.push(`${label}：${value}`);
     if (parts.length >= 3) break;

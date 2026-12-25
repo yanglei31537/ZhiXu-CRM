@@ -9,9 +9,12 @@ import { createDesktopWindowManager, DESKTOP_CHANNELS } from './window-manager.m
 import { cleanEnvironment } from './local-runtime.mjs';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
-export async function startLocalDesktop({ resourcesRoot = process.resourcesPath, dataRoot, hideFirstLogin = false } = {}) {
-  app.setName('智序本地版'); app.enableSandbox(); app.setAppUserModelId('cn.zhixu.local');
-  const profile = dataRoot || path.join(app.getPath('appData'), 'ZhiXu-Local');
+export async function startLocalDesktop({ resourcesRoot = process.resourcesPath, dataRoot, hideFirstLogin = false, trial = false, independent = false } = {}) {
+  if (independent && (trial || dataRoot)) throw new Error('local_profile_conflict');
+  if (trial && !dataRoot) throw new Error('local_trial_profile_required');
+  const title = trial ? '智序 CRM 2.1 体验版' : independent ? '智序 CRM 2.2 · 独立工作区' : '智序本地版';
+  app.setName(title); app.enableSandbox(); app.setAppUserModelId(trial ? 'cn.zhixu.trial21' : independent ? 'cn.zhixu.independent22' : 'cn.zhixu.local');
+  const profile = dataRoot || path.join(app.getPath('appData'), independent ? 'ZhiXu-Local-2.2-Independent' : 'ZhiXu-Local');
   mkdirSync(profile, { recursive: true });
   for (const sub of ['session', 'logs', 'crashes']) mkdirSync(path.join(profile, sub), { recursive: true });
   app.setPath('userData', profile); app.setPath('sessionData', path.join(profile, 'session'));
@@ -39,9 +42,10 @@ export async function startLocalDesktop({ resourcesRoot = process.resourcesPath,
   async function credentials() {
     const file = path.join(profile, '首次登录信息.txt');
     const text = await readFile(file, 'utf8').catch(() => '首次登录文件已删除。请使用你设置的账号和密码登录。');
-    const result = await dialog.showMessageBox(manager?.rootWindow, { title: '智序本地版 · 首次登录', message: text,
-      detail: '登录后请修改临时密码。此文件保存在本地数据目录，可以在“智序”菜单中再次查看。', buttons: ['进入系统', '复制登录信息'], defaultId: 0 });
-    if (result.response === 1) clipboard.writeText(text);
+    const result = await dialog.showMessageBox(manager?.rootWindow, { title: title + ' · 首次登录', message: text,
+      detail: '登录后请修改临时密码。此文件保存在本地数据目录，可以在“智序”菜单中再次查看。', buttons: ['进入系统', '复制临时密码'], defaultId: 0 });
+    const temporary = text.match(/临时密码：([^\r\n]+)/)?.[1];
+    if (result.response === 1 && temporary) clipboard.writeText(temporary);
   }
   async function connect() {
     if (starting) return starting;
@@ -51,7 +55,7 @@ export async function startLocalDesktop({ resourcesRoot = process.resourcesPath,
       connection = null;
     }
     starting = (async () => {
-      await manager.showRootStatus({ phase: 'loading', message: '正在启动智序本地版…' });
+      await manager.showRootStatus({ phase: 'loading', message: '正在启动' + title + '…' });
       if (worker && worker.exitCode === null) {
         await new Promise(resolve => { worker.once('exit', resolve); worker.send({ action: 'stop' }); });
       }

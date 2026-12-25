@@ -1,3 +1,6 @@
+import { enforceOrderCredit } from "./order-credit";
+import { checkConversionReceipt } from "./quotation-receipt-service";
+import { lockQuoteReservation, parseQuoteReservation, reserveConvertedQuote } from "./quotation-reservation";
 import { randomUUID } from "node:crypto";
 import type { PostgresDatabase, PostgresBindValue } from "../db/postgres-compat";
 import { AuthError } from "./auth";
@@ -119,13 +122,21 @@ function mapQuote(row: Row) {
 export async function mutateQuotation(db: Db, companyId: number, actor: QuotationActor, payload: Row) {
   const action = enumValue(payload.action, QUOTATION_ACTIONS, "报价操作"), requestId = requiredText(payload.requestId, "请求标识", 100);
   if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId)) throw new AuthError("请求标识无效", 400, "quotation_request_invalid");
-  assertOnlyKeys(payload, [...BASE, ...(["create", "edit"].includes(action) ? EDIT_FIELDS : action === "convert" ? ["orderDate"] : [])]);
+  assertOnlyKeys(payload, [...BASE, ...(["create", "edit"].includes(action) ? EDIT_FIELDS : action === "convert" ? ["orderDate","reservation"] : [])]);
+  const plan = Object.hasOwn(payload,"reservation") ? parseQuoteReservation(payload.reservation) : undefined;
   if (["approve", "return"].includes(action) && !actor.canApprove) throw new AuthError("审核报价需要管理员权限", 403, "quotation_approval_forbidden");
   const reason = action === "create" ? optionalText(payload.reason, "原因", 500) || "新增销售报价" : requiredText(payload.reason, "操作原因", 500);
   const hash = purchaseRequestFingerprint(payload);
   return db.transaction(async tx => {
-    const company = await tx.prepare("SELECT id FROM companies WHERE id=? AND status='active' FOR UPDATE").bind(companyId).first();
+    if (plan) await lockQuoteReservation(tx,companyId,actor.id);
+    // Conversion must coexist with settlement writers taking a shared company
+    // lock. Other quote actions retain their exclusive lock. Serialize the
+    // converting peers before consulting the idempotency receipt.
+    const company = await tx.prepare(action === "convert"
+      ? "SELECT id FROM companies WHERE id=? AND status='active' FOR SHARE"
+      : "SELECT id FROM companies WHERE id=? AND status='active' FOR UPDATE").bind(companyId).first();
     if (!company) throw new AuthError("公司不存在或已停用", 404, "company_not_found");
+    if (action === "convert") await tx.prepare("SELECT pg_advisory_xact_lock(hashtext('zhixu-quote-convert-v1'),?)").bind(companyId).run();
     const previous = await tx.prepare("SELECT request_hash,actor_user_id,response_json FROM sales_quotation_requests WHERE company_id=? AND request_id=?").bind(companyId, requestId).first<Row>();
     if (previous) {
       if (previous.request_hash !== hash || Number(previous.actor_user_id) !== actor.id) throw new AuthError("请求标识已用于其他操作，请刷新后重试", 409, "quotation_idempotency_conflict");
@@ -138,6 +149,7 @@ export async function mutateQuotation(db: Db, companyId: number, actor: Quotatio
     if (before && ["converted", "cancelled"].includes(String(before.status))) throw new AuthError(before.status === "converted" ? "报价已转单，不能再次转换或修改；后续请在销售订单处理" : "报价已作废，不可修改", 409, "quotation_terminal");
     if (before && ["edit", "submit", "cancel"].includes(action) && !actor.canApprove && Number(before.created_by_user_id) !== actor.id) throw new AuthError("只有制单人或管理员可以处理此报价", 403, "quotation_owner_required");
     let id: number;
+    let reservation: Awaited<ReturnType<typeof reserveConvertedQuote>> | undefined;
     if (action === "create" || action === "edit") {
       if (before && before.status !== "draft") throw new AuthError("只有草稿可编辑，请先退回草稿", 409, "quotation_not_draft");
       id = await saveDraft(tx, companyId, actor, payload, before);
@@ -161,7 +173,7 @@ export async function mutateQuotation(db: Db, companyId: number, actor: Quotatio
           if (before!.status !== "approved") throw new AuthError("报价必须先由管理员批准才能转单", 409, "quotation_not_approved");
           const date = dateInput(payload.orderDate, "订单日期");
           if (date < String(before!.quote_date) || date < businessToday(new Date(String(before!.approved_at))) || date > businessToday() || date > String(before!.valid_until)) throw new AuthError("订单日期不得早于报价或审核日期，不得晚于今天或报价有效期", 400, "quotation_order_date_invalid");
-          await convertToOrder(tx, companyId, actor, before!, date, reason);
+          reservation = await convertToOrder(tx, companyId, actor, before!, date, reason, requestId, plan);
         }
       }
     }
@@ -171,8 +183,9 @@ export async function mutateQuotation(db: Db, companyId: number, actor: Quotatio
     await tx.prepare("INSERT INTO audit_logs(company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)")
       .bind(companyId, actor.id, actor.displayName, action, "sales_quotation", String(id), safeAuditJson({ reason, quoteNumber: quote.quoteNumber, previousRevision: before?.revision ?? 0, revision: quote.revision, status: quote.status, orderId: quote.convertedOrderId, amountIncludingTax: quote.amountIncludingTax })).run();
     const response = { ok: true, quotation: quote, replayed: false };
-    await tx.prepare("INSERT INTO sales_quotation_requests(company_id,request_id,request_hash,actor_user_id,response_json) VALUES (?,?,?,?,?::jsonb)").bind(companyId, requestId, hash, actor.id, JSON.stringify(response)).run();
-    return { ...response, quotation: await quotationForResponse(quote) };
+    const receipt = reservation ? { ...response, reservation } : response;
+    await tx.prepare("INSERT INTO sales_quotation_requests(company_id,request_id,request_hash,actor_user_id,response_json) VALUES (?,?,?,?,?::jsonb)").bind(companyId, requestId, hash, actor.id, JSON.stringify(receipt)).run();
+    return { ...receipt, quotation: await quotationForResponse(quote) };
   });
 }
 async function saveDraft(db: Db, companyId: number, actor: QuotationActor, body: Row, before: Row | null) {
@@ -260,16 +273,22 @@ async function validateUsable(db: Db, companyId: number, quote: Row) {
   const count = await db.prepare("SELECT COUNT(*)::integer AS total FROM sales_quotation_lines WHERE company_id=? AND quotation_id=?").bind(companyId, Number(quote.id)).first<Row>();
   if (!count?.total) throw new AuthError("报价没有商品明细", 409, "quotation_lines_missing");
 }
-async function convertToOrder(db: Db, companyId: number, actor: QuotationActor, before: Row, date: string, reason: string) {
+async function convertToOrder(db: Db, companyId: number, actor: QuotationActor, before: Row, date: string, reason: string,
+  requestId: string, plan?: ReturnType<typeof parseQuoteReservation>) {
+  await checkConversionReceipt(db, { companyId, id: Number(before.id), revision: Number(before.revision) });
   const quote = await getQuotation(db, companyId, Number(before.id));
   const number = `SO-${businessToday().replaceAll("-", "")}-${randomUUID().slice(0, 8).toUpperCase()}`;
   const order = await db.prepare(`INSERT INTO orders(company_id,order_number,customer_group_id,customer_id,org_unit_id,order_date,amount_excluding_tax,tax_amount,amount_including_tax,tax_rate,status) VALUES (?,?,?,?,?,?,?,?,?,?,'stored') RETURNING id`)
     .bind(companyId, number, quote.customerGroupId, quote.customerId, quote.orgUnitId, date, quote.amountExcludingTax, quote.taxAmount, quote.amountIncludingTax, quote.taxRate).first<Row>();
   const orderId = Number(order!.id);
+  await enforceOrderCredit(db, { companyId, customerId: quote.customerId, actorId: actor.id, amount: quote.amountIncludingTax,
+    channel: "quotation", quotationId: quote.id, quotationRevision: quote.revision }, orderId, actor.displayName);
   for (const line of quote.lines) await db.prepare(`INSERT INTO order_items(company_id,order_id,line_number,product_id,product_code,product_name,specification,quantity,unit,unit_price,amount_excluding_tax,tax_amount,amount_including_tax,tax_rate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
     .bind(companyId, orderId, line.lineNumber, line.productId, line.productCode, line.productName, line.specification, line.quantity, line.unit, line.unitPrice, line.amountExcludingTax, line.taxAmount, line.amountIncludingTax, line.taxRate).run();
+  const reservation = plan ? await reserveConvertedQuote(db,companyId,actor,quote,orderId,requestId,plan) : undefined;
   await db.prepare("UPDATE sales_quotations SET status='converted',converted_order_id=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE company_id=? AND id=?").bind(orderId, companyId, quote.id).run();
   await db.prepare("INSERT INTO audit_logs(company_id,actor_user_id,actor,action,entity_type,entity_id,detail_json) VALUES (?,?,?,?,?,?,?)")
     .bind(companyId, actor.id, actor.displayName, "create_from_quote", "order", String(orderId), safeAuditJson({ reason, quotationId: quote.id, quoteNumber: quote.quoteNumber, orderNumber: number, amountIncludingTax: quote.amountIncludingTax, itemCount: quote.lines.length })).run();
+  return reservation;
 }
 function dateInput(value: unknown, label: string) { try { return quotationDate(value, label); } catch (error) { throw new AuthError((error as Error).message, 400, "quotation_date_invalid"); } }

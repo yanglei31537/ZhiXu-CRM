@@ -1,0 +1,90 @@
+.wrap {
+  --edge: var(--growth-edge, #dedfdc);
+  --action: var(--growth-accent, #ae3922);
+  background: white;
+  border: 1px solid var(--edge);
+  color: #252a26;
+  line-height: 1.55;
+  font-size: 14px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.wrap *, .wrap *::before, .wrap *::after { box-sizing: border-box; min-width: 0; }
+.wrap button, .wrap input, .wrap select {
+  max-width: 100%;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid #d4d8d5;
+  border-radius: 2px;
+  background: white;
+  color: #303933;
+  font: inherit;
+  line-height: 1.4;
+}
+.wrap button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow-wrap: anywhere;
+  gap: 5px;
+}
+.wrap button:hover:not(:disabled), .wrap button[aria-pressed=true] {
+  border-color: var(--action);
+  background: #fff6f1;
+  color: var(--action);
+}
+.wrap button[aria-pressed=true] { font-weight: 630; }
+.wrap button.primary { background: var(--action); color: white; border-color: var(--action); }
+.wrap button.primary:hover:not(:disabled) { background: #91351f; color: white; }
+.wrap :is(button,input,select):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.wrap button:disabled { cursor: default; opacity: .6; }
+.wrap button.link { display: inline; border: 0; padding: 0; text-align: left; font-weight: 640; min-height: 24px; }
+.link svg { display: inline; vertical-align: text-bottom; margin-left: 3px; }
+.wrap input[aria-label] { width: 158px; }
+.wrap p { margin: 4px 0; }
+.wrap small { color: #5b675f; font-size: 13px; }
+.toolbar, .row, .entry, .pager { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.toolbar, .entry { justify-content: space-between; }
+.toolbar, .pager, .notice, .warning, .empty, .note { padding: 10px 16px; }
+.toolbar { border-bottom: 1px solid var(--edge); }
+.toolbar + .note { border: 0; }
+.wrap p.note { margin: 0; font-size: 13px; background: #f8f9f7; color: #56615a; }
+.entry { padding: 13px 16px; border-top: 1px solid #e5e7e4; }
+.source { flex: 1 1 310px; }
+.source > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.source p { margin: 5px 0 1px; }
+.pager { justify-content: flex-end; border-top: 1px solid var(--edge); }
+.notice { background: #f0f7f2; color: #245a3b; }
+.warning { background: #fff3ea; color: #9e3720; }
+.empty { padding-block: 36px; color: #5c635e; text-align: center; }
+.tag, .urgent, .active { padding: 2px 7px; font-size: 13px; font-weight: 520; }
+.tag { color: #425044; background: #eff2ef; }
+.urgent { color: #a43c20; background: #fff0e8; }
+.wrap .active { color: #226340; background: #ebf7ef; }
+.rules { display: grid; grid-template-columns: minmax(202px, 21%) minmax(0, 1fr); }
+.triggers { padding: 8px; background: #f8f9f7; border-right: 1px solid var(--edge); }
+.triggers button { width: 100%; justify-content: space-between; margin-bottom: 2px; background: transparent; border-color: transparent; text-align: left; }
+.editor { padding: 18px; }
+.editor > p { margin: 12px 0; color: #59615a; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.fields { display: grid; margin: 0; padding: 0; border: none; grid-template-columns: repeat(auto-fit,minmax(min(190px,100%),1fr)); gap: 14px 12px; }
+.fields label { display: grid; gap: 5px; color: #4a534c; }
+.fields :is(select,input) { width: 100%; }
+.editor form > small { display: block; margin: 10px 0 18px; }
+.trial { margin-top: 16px; border: 1px solid var(--edge); }
+.trial > strong { display: block; padding: 10px; background: #f8f9f7; }
+@container (max-width: 680px) {
+  .rules { display: block; }
+  .triggers { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(184px,100%),1fr)); border: none; }
+  .editor, .entry, .toolbar, .notice, .warning, .note { padding: 10px; }
+  .actions { margin-left: 0; }
+  .wrap button { padding-inline: 8px; }
+}
+
+.heartbeat { padding:12px 16px; border-bottom:1px solid #e2e5e0; background:white; }
+.heartbeat p { margin:0; color:#444c45; font-size:14px; }
+.heartbeat > div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr)); gap:12px; margin:10px 0; }
+.heartbeat > div > div { border-left:2px solid #dde1dc; padding-left:10px; line-height:1.6; }
+.heartbeat span { padding-left:8px; color:#b5422a; }
+.heartbeat span[data-ok=true] { color:#2c6548; }
+.heartbeat small { display:block; font-size:13px; color:#5d665f; }

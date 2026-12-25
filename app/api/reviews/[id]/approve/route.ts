@@ -4,6 +4,7 @@ import { reconcileExtractionRows } from "../../../../../lib/order-extraction-rec
 import { requireCompanyPermission, requireMutationOrigin, requireUser } from "../../../../../lib/auth";
 import { extractionForResponse, protectExtractionBankAccount } from "../../../../../lib/secrets";
 import { buildSplitCustomerOrderNumber } from "../../../../../lib/order-number";
+import { enforceOrderCredit } from "../../../../../lib/order-credit";
 
 type RouteContext = { params: Promise<{ id: string }> };
 type ReviewDatabase = Awaited<ReturnType<typeof ensureDatabase>>;
@@ -195,6 +196,21 @@ export async function POST(request: Request, context: RouteContext) {
         }
         const customer = await transaction.prepare("SELECT code FROM customers WHERE id=? AND company_id=?").bind(group.customerId, companyId).first<{ code: string }>();
         createdOrders.push({ id: Number(order.id), orderNumber, customerId: group.customerId, customerCode: String(customer?.code ?? ""), amountIncludingTax, taxAmount, sourceCustomerOrderNumber: group.customerOrderNumber, storedCustomerOrderNumber: group.customerOrderNumber });
+      }
+
+      // A review is one atomic submission, even when split by tax rate or
+      // department. Authorize the full customer subtotal once per submission.
+      const creditBatches = new Map<number, {ids:number[]; cents:bigint}>();
+      for (const order of createdOrders) {
+        const batch = creditBatches.get(order.customerId) ?? {ids:[],cents:BigInt(0)};
+        batch.ids.push(order.id);
+        batch.cents += BigInt(order.amountIncludingTax.toFixed(2).replace(".",""));
+        creditBatches.set(order.customerId,batch);
+      }
+      for (const [customerId,batch] of creditBatches) {
+        const amount = String(batch.cents / BigInt(100)) + "." + String(batch.cents % BigInt(100)).padStart(2,"0");
+        await enforceOrderCredit(transaction, {companyId,customerId,actorId:auth.user.id,channel:"review",amount},
+          batch.ids[0],auth.user.displayName,batch.ids);
       }
 
       for (const row of approvalRows.filter(item => item.extraction.rowType !== "detail")) {

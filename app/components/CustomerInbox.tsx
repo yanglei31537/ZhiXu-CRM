@@ -9,6 +9,7 @@ import styles from "./CustomerInbox.module.css";
 type Props = {
   companyId: number;
   permissions: readonly string[];
+  onCase?: (messageId: number) => void;
   onReply?: (draft: { id: number; code: string; contact: string; subject: string }) => void;
 };
 type Stats = { unreadCount: number; enabled: boolean; lastSyncAt: string | null };
@@ -45,7 +46,7 @@ async function request<T>(url: string, signal: AbortSignal, body?: object): Prom
   return data;
 }
 
-function InboxDialog({ companyId, permissions, onReply, stats, onStats, close }: Props & {
+function InboxDialog({ companyId, permissions, onCase, onReply, stats, onStats, close }: Props & {
   stats: Stats | null; onStats: (value: Stats) => void; close: () => void;
 }) {
   const url = "/api/customer-inbox?companyId=" + companyId;
@@ -200,6 +201,8 @@ function InboxDialog({ companyId, permissions, onReply, stats, onStats, close }:
             {selected.read ? <span><CheckCheck size={15} />已读</span>
               : <button type="button" title="仅更改智序中的已读状态" disabled={busy} onClick={() => void update("read")}>
                 <MailOpen size={15} />{operation === "read" ? "标记中…" : "标记已读"}</button>}
+            {onCase && permissions.includes("customers.write") && <button type="button" disabled={busy}
+              onClick={() => { onCase(selected.id); close(); }}>转售后工单</button>}
             {canReply && <button type="button" className={styles.reply} disabled={busy}
               title="打开回复草稿，核对后再发送" onClick={reply}><Reply size={15} />回复客户</button>}
           </div>
